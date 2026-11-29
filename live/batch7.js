@@ -721,39 +721,102 @@
     }
     return m;
   }
-  function tyreGeo(kit) {
-    if (kit.__tyre) return kit.__tyre;
+  function buffGeo(kit, pos, nrm, uv, idx) {
     const src = kit.box.mesh.geometry;
-    const Geo = src.constructor;
+    const geo = new src.constructor();
     const Attr = src.attributes.position.constructor;
-    const geo = new Geo();
-    const segs = 18, radius = 0.34, half = 0.11;
-    const pos = [], nrm = [], uv = [], idx = [];
-    for (let s = 0; s < 2; s++) for (let i = 0; i <= segs; i++) {
-      const a = (i / segs) * Math.PI * 2;
-      pos.push(Math.cos(a) * radius, Math.sin(a) * radius, s ? half : -half);
-      nrm.push(Math.cos(a), Math.sin(a), 0);
-      uv.push(i / segs, s);
-    }
-    const stride = segs + 1;
-    for (let i = 0; i < segs; i++) idx.push(i, stride + i, i + 1, i + 1, stride + i, stride + i + 1);
     geo.setAttribute('position', new Attr(new Float32Array(pos), 3));
     geo.setAttribute('normal', new Attr(new Float32Array(nrm), 3));
     geo.setAttribute('uv', new Attr(new Float32Array(uv), 2));
     geo.setIndex(idx);
-    kit.__tyre = geo;
     return geo;
+  }
+  function tyreGeo(kit) {
+    if (kit.__tyre) return kit.__tyre;
+    const around = 40, across = 12;
+    const pos = [], nrm = [], uv = [], idx = [];
+    const ring = around + 1;
+    for (let j = 0; j <= across; j++) {
+      const side = j / across * 2 - 1;
+      const z = side * 0.118;
+      const crown = Math.cos(side * 1.2);
+      const baseR = 0.248 + 0.09 * crown * crown;
+      const slope = -Math.sin(side * 1.2) * 0.7;
+      for (let i = 0; i <= around; i++) {
+        const a = (i / around) * Math.PI * 2;
+        const groove = Math.abs(side) < 0.58 ? (0.5 + 0.5 * Math.sin(a * 14)) * 0.012 : 0;
+        const r = baseR - groove;
+        const nx = Math.cos(a), ny = Math.sin(a);
+        const nl = Math.hypot(1, slope) || 1;
+        pos.push(nx * r, ny * r, z);
+        nrm.push(nx / nl, ny / nl, slope / nl);
+        uv.push(i / around, j / across);
+      }
+    }
+    for (let j = 0; j < across; j++) for (let i = 0; i < around; i++) {
+      const a = j * ring + i, b = a + ring;
+      idx.push(a, b, a + 1, a + 1, b, b + 1);
+    }
+    kit.__tyre = buffGeo(kit, pos, nrm, uv, idx);
+    return kit.__tyre;
+  }
+  function hubGeo(kit) {
+    if (kit.__hub) return kit.__hub;
+    const pos = [], nrm = [], uv = [], idx = [];
+    const segs = 22;
+    const disc = (z, r, sign) => {
+      const base = pos.length / 3;
+      pos.push(0, 0, z); nrm.push(0, 0, sign); uv.push(0.5, 0.5);
+      for (let i = 0; i <= segs; i++) {
+        const a = i / segs * Math.PI * 2;
+        pos.push(Math.cos(a) * r, Math.sin(a) * r, z);
+        nrm.push(0, 0, sign);
+        uv.push(0.5 + Math.cos(a) * 0.5, 0.5 + Math.sin(a) * 0.5);
+      }
+      for (let i = 0; i < segs; i++) {
+        if (sign > 0) idx.push(base, base + 1 + i, base + 2 + i);
+        else idx.push(base, base + 2 + i, base + 1 + i);
+      }
+    };
+    disc(0.078, 0.168, 1);
+    disc(-0.078, 0.168, -1);
+    disc(0.1, 0.055, 1);
+    disc(-0.1, 0.055, -1);
+    for (const sign of [1, -1]) for (let b = 0; b < 5; b++) {
+      const a = b / 5 * Math.PI * 2 + 0.3;
+      const cx = Math.cos(a) * 0.105, cy = Math.sin(a) * 0.105;
+      const base = pos.length / 3;
+      pos.push(cx, cy, sign * 0.112); nrm.push(0, 0, sign); uv.push(0.5, 0.5);
+      for (let i = 0; i <= 8; i++) {
+        const t = i / 8 * Math.PI * 2;
+        pos.push(cx + Math.cos(t) * 0.02, cy + Math.sin(t) * 0.02, sign * 0.09);
+        nrm.push(Math.cos(t), Math.sin(t), sign * 0.35);
+        uv.push(i / 8, 1);
+      }
+      for (let i = 0; i < 8; i++) {
+        if (sign > 0) idx.push(base, base + 1 + i, base + 2 + i);
+        else idx.push(base, base + 2 + i, base + 1 + i);
+      }
+    }
+    kit.__hub = buffGeo(kit, pos, nrm, uv, idx);
+    return kit.__hub;
   }
   function roundWheel(kit, bits) {
     const g = empty(bits);
     const mat = kit.box.mesh.material.clone();
     mat.map = null;
     mat.vertexColors = false;
-    if (mat.color) mat.color.setHex(0x161616);
-    if (mat.emissive) { mat.emissive.setHex(0x222222); mat.emissiveIntensity = 0.2; }
-    const tyre = new kit.Mesh(tyreGeo(kit), mat);
-    g.add(tyre);
-    g.add(brighten(solid(kit, 0.16, 0.16, 0.2, 0xd5dbe2), 0xeef2f6, 0.5));
+    if (mat.color) mat.color.setHex(0x141414);
+    if (mat.emissive) { mat.emissive.setHex(0x101010); mat.emissiveIntensity = 0.12; }
+    if (mat.roughness != null) mat.roughness = 0.88;
+    if (mat.metalness != null) mat.metalness = 0.04;
+    g.add(new kit.Mesh(tyreGeo(kit), mat));
+    const hubMat = mat.clone();
+    if (hubMat.color) hubMat.color.setHex(0xd8dee6);
+    if (hubMat.emissive) { hubMat.emissive.setHex(0x9aa3ad); hubMat.emissiveIntensity = 0.38; }
+    if (hubMat.metalness != null) hubMat.metalness = 0.62;
+    if (hubMat.roughness != null) hubMat.roughness = 0.28;
+    g.add(new kit.Mesh(hubGeo(kit), hubMat));
     return g;
   }
   function showCar(kit, bits, color, x, z, yaw) {

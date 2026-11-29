@@ -452,10 +452,12 @@
     const set = cam.setViewOffset.bind(cam);
     const clear = cam.clearViewOffset.bind(cam);
     cam.setViewOffset = function (fw, fh, x, y, w, h) {
+      if (window.__app && window.__app.preview) return set(fw, fh, x, y, w, h);
       const ny = innerWidth < innerHeight ? Math.round(y * 0.3) : -Math.round(fh * 0.09);
       return set(fw, fh, x, ny, w, h);
     };
     cam.clearViewOffset = function () {
+      if (window.__app && window.__app.preview) return clear();
       if (innerWidth >= innerHeight) return set(innerWidth, innerHeight, 0, -Math.round(innerHeight * 0.09), innerWidth, innerHeight);
       return clear();
     };
