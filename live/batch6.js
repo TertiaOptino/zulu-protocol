@@ -384,25 +384,20 @@
       const panel = document.createElement('div');
       panel.className = 'zarm';
       const canvas = document.createElement('canvas');
-      canvas.width = 320; canvas.height = 150; canvas.className = 'zarm-view';
-      panel.append(canvas);
-      let ang = 0.2, gun = 0;
-      const draw = () => {
-        if (!canvas.isConnected) return;
-        const ctx = canvas.getContext('2d');
-        ctx.fillStyle = '#10141a'; ctx.fillRect(0, 0, 320, 150);
-        ctx.save(); ctx.translate(160, 88); ctx.scale(1, 0.72); ctx.rotate(ang);
-        ctx.fillStyle = '#d5d8dc'; ctx.fillRect(-78, -7, 96, 14);
-        ctx.fillStyle = '#9aa0a8'; ctx.fillRect(-18, -16, 34, 12);
-        ctx.fillStyle = '#6e747c'; ctx.fillRect(16, -5, 30, 7);
-        ctx.fillStyle = '#3a3e44'; ctx.fillRect(-48, 6, 7, 24);
-        ctx.restore();
-        ctx.fillStyle = '#e7efe4'; ctx.font = '700 14px system-ui';
-        ctx.fillText(GUNS[gun].name + ' · ' + GUNS[gun].type, 12, 22);
-        ang += 0.02;
-        requestAnimationFrame(draw);
+      canvas.className = 'zarm-view';
+      const nameEl = document.createElement('div');
+      nameEl.className = 'zarm-name';
+      panel.append(canvas, nameEl);
+      const guns = (window.__zulu && window.__zulu.W) || GUNS;
+      if (window.__zulu && window.__zulu.warm) window.__zulu.warm();
+      const view = mountGunView(canvas);
+      const showGun = (weapon) => {
+        const id = weapon && weapon.id ? weapon.id : weapon;
+        const spec = guns.find((g) => g.id === id) || guns[0];
+        if (!spec) return;
+        nameEl.textContent = spec.name + ' · ' + (spec.type || '');
+        if (view) view.setWeapon(spec.id);
       };
-      draw();
       const save = app.save || {};
       const ids = Object.keys(save.rosters || {});
       const unit = save.unit && save.rosters[save.unit] ? save.unit : ids[0];
@@ -415,11 +410,11 @@
         const label = () => (op.name || 'Op') + ' · ' + (op.weapon || 'rifle');
         b.textContent = label();
         b.onclick = () => {
-          const i = Math.max(0, GUNS.findIndex((g) => g.id === op.weapon));
-          const next = GUNS[(i + 1) % GUNS.length];
+          const i = Math.max(0, guns.findIndex((g) => g.id === op.weapon));
+          const next = guns[(i + 1) % guns.length];
           op.weapon = next.id;
-          gun = (i + 1) % GUNS.length;
           b.textContent = label();
+          showGun(next);
           if (app.persist) app.persist();
         };
         ops.append(b);
@@ -443,8 +438,77 @@
         small.after(box);
       });
       host.prepend(panel);
+      const pick = (card) => {
+        const raw = ((card.querySelector('b') || {}).textContent || '').replace(/\s+×.*$/, '').replace(/\s+\d.*$/, '').trim();
+        const found = guns.find((g) => raw === g.name || raw.startsWith(g.name));
+        if (!found) return;
+        host.querySelectorAll('.mk-card.on, .shoprow.on').forEach((n) => n.classList.remove('on'));
+        card.classList.add('on');
+        showGun(found);
+      };
+      host.querySelectorAll('.mk-card, .shoprow.card').forEach((card) => {
+        card.addEventListener('click', () => pick(card));
+      });
+      const first = host.querySelector('.mk-card, .shoprow.card');
+      if (first) pick(first);
+      else showGun(guns[0]);
       return ret;
     };
+  }
+  function mountGunView(canvas) {
+    const T = window.__THREE;
+    const api = window.__zulu;
+    if (!T || !api || !api.gunMesh) return null;
+    const renderer = new T.WebGLRenderer({ canvas: canvas, antialias: true, alpha: false });
+    renderer.setClearColor(0x14181e, 1);
+    if (T.ACESFilmicToneMapping != null) renderer.toneMapping = T.ACESFilmicToneMapping;
+    if (T.SRGBColorSpace) renderer.outputColorSpace = T.SRGBColorSpace;
+    renderer.toneMappingExposure = 1.2;
+    const scene = new T.Scene();
+    scene.add(new T.HemisphereLight(0xdfe7f2, 0x3a3228, 1.25));
+    const key = new T.DirectionalLight(0xfff6ea, 2.6);
+    key.position.set(2.4, 3.2, 2.2);
+    scene.add(key);
+    const rim = new T.DirectionalLight(0xb7c6d8, 1.15);
+    rim.position.set(-2.6, 1.6, -1.8);
+    scene.add(rim);
+    const cam = new T.PerspectiveCamera(26, 1, 0.02, 30);
+    const holder = new T.Group();
+    scene.add(holder);
+    let yaw = 0.45, current = '', alive = true;
+    function setWeapon(id) {
+      if (!id || id === current) return;
+      current = id;
+      while (holder.children.length) {
+        const ch = holder.children[0];
+        holder.remove(ch);
+        if (ch.geometry) ch.geometry.dispose();
+      }
+      try {
+        const mesh = api.gunMesh(id);
+        holder.add(mesh);
+        const sz = mesh.userData.size || { x: 0.1, y: 0.2, z: 0.6 };
+        const dist = Math.max(0.62, Math.max(sz.z, sz.y * 1.8) * 1.05);
+        cam.position.set(dist, Math.max(0.04, sz.y * 0.25), dist * 0.22);
+        cam.lookAt(0, 0, 0);
+      } catch (err) { /* a failed mesh leaves the last good gun spinning */ }
+    }
+    function frame() {
+      if (!alive || !canvas.isConnected) { renderer.dispose(); alive = false; return; }
+      const w = Math.max(2, canvas.clientWidth || 420);
+      const h = Math.max(2, canvas.clientHeight || 220);
+      if (canvas.width !== w || canvas.height !== h) {
+        renderer.setSize(w, h, false);
+        cam.aspect = w / h;
+        cam.updateProjectionMatrix();
+      }
+      yaw += 0.012;
+      holder.rotation.y = yaw;
+      renderer.render(scene, cam);
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+    return { setWeapon: setWeapon, stop: function () { alive = false; } };
   }
   function boot() {
     const app = window.__app;
@@ -453,7 +517,7 @@
     if (!document.getElementById('batch6css')) {
       const st = document.createElement('style');
       st.id = 'batch6css';
-      st.textContent = '.w1sbx-bar{position:fixed;left:8px;top:max(8px,env(safe-area-inset-top));bottom:auto;transform:none;z-index:30;display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-start;max-width:min(520px,calc(100vw - 16px));background:#101410e6;color:#def;border:1px solid #6a8;border-radius:8px;padding:4px}.w1sbx-b,.w1sbx-chip{font:600 13px system-ui;color:#def;background:#ffffff14;border:1px solid #ffffff30;border-radius:8px;padding:6px 8px;min-height:36px}.w1sbx-chip.on{background:#2a6a3a}.w1sbx-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px}.w1sbx-map{text-align:left;color:#e8efe4;background:#ffffff10;border:1px solid #ffffff28;border-radius:8px;padding:8px}.zfps{position:fixed;left:12px;bottom:78px;z-index:28;display:none;gap:8px;align-items:flex-end}.zfps.on{display:flex}.zfps-stick{width:108px;height:108px;border-radius:50%;background:#0006;border:1px solid #fff4;touch-action:none}.zfps-fire{width:84px;height:84px;border-radius:50%;background:#e37b22;border:0;color:#1a1008;font:800 14px system-ui}.zfps-btn{font:700 13px system-ui;background:#12160fd0;color:#d7e4c8;border:1px solid #6a8a55;border-radius:8px;padding:6px 8px;min-height:36px}.zcred{margin-top:14px;padding-top:8px;border-top:1px solid #334;line-height:1.45}.zcred p{margin:8px 0}.w1shop{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}.w1shop-card{background:#14181c;border:1px solid #ffffff22;border-radius:10px;padding:8px;color:#e8efe4}.w1thumb{width:100%;height:auto;background:#0e1216;border-radius:8px}.zarm{display:flex;flex-direction:column;gap:8px;margin:0 0 10px}.zarm-view{width:100%;max-width:420px;height:auto;background:#10141a;border-radius:10px}.zarm-ops{display:flex;flex-wrap:wrap;gap:6px}.zarm-op{font:600 12px system-ui;background:#1c232c;color:#e8efe4;border:1px solid #ffffff22;border-radius:8px;padding:6px 8px;min-height:36px}.zbars{display:grid;grid-template-columns:52px 1fr;gap:2px 6px;align-items:center;margin-top:4px;font:600 10px system-ui;color:#c5d0c0}.zbar{height:7px;background:#ffffff18;border-radius:4px;overflow:hidden}.zbar i{display:block;height:100%;background:#e37b22}@media (max-width:420px){.shoplist.cards{display:flex;flex-direction:column}.shoprow{flex-wrap:wrap}.zarm-view{max-width:none}}@media (pointer:fine){.zfps-stick,.zfps-fire{display:none}}';
+      st.textContent = '.w1sbx-bar{position:fixed;left:8px;top:max(8px,env(safe-area-inset-top));bottom:auto;transform:none;z-index:30;display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-start;max-width:min(520px,calc(100vw - 16px));background:#101410e6;color:#def;border:1px solid #6a8;border-radius:8px;padding:4px}.w1sbx-b,.w1sbx-chip{font:600 13px system-ui;color:#def;background:#ffffff14;border:1px solid #ffffff30;border-radius:8px;padding:6px 8px;min-height:36px}.w1sbx-chip.on{background:#2a6a3a}.w1sbx-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px}.w1sbx-map{text-align:left;color:#e8efe4;background:#ffffff10;border:1px solid #ffffff28;border-radius:8px;padding:8px}.zfps{position:fixed;left:12px;bottom:78px;z-index:28;display:none;gap:8px;align-items:flex-end}.zfps.on{display:flex}.zfps-stick{width:108px;height:108px;border-radius:50%;background:#0006;border:1px solid #fff4;touch-action:none}.zfps-fire{width:84px;height:84px;border-radius:50%;background:#e37b22;border:0;color:#1a1008;font:800 14px system-ui}.zfps-btn{font:700 13px system-ui;background:#12160fd0;color:#d7e4c8;border:1px solid #6a8a55;border-radius:8px;padding:6px 8px;min-height:36px}.zcred{margin-top:14px;padding-top:8px;border-top:1px solid #334;line-height:1.45}.zcred p{margin:8px 0}.w1shop{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}.w1shop-card{background:#14181c;border:1px solid #ffffff22;border-radius:10px;padding:8px;color:#e8efe4}.w1thumb{width:100%;height:auto;background:#0e1216;border-radius:8px}.zarm{display:flex;flex-direction:column;gap:8px;margin:0 0 10px}.zarm-view{width:100%;max-width:520px;height:220px;display:block;background:#14181e;border-radius:10px}.zarm-name{font:700 14px/1.2 system-ui;color:#f2f4ef;letter-spacing:.04em}.zarm-ops{display:flex;flex-wrap:wrap;gap:6px}.zarm-op{font:600 12px system-ui;background:#1c232c;color:#e8efe4;border:1px solid #ffffff22;border-radius:8px;padding:6px 8px;min-height:36px}.mk-card.on,.shoprow.on{box-shadow:inset 0 0 0 2px #e37b22}.zbars{display:grid;grid-template-columns:52px 1fr;gap:2px 6px;align-items:center;margin-top:4px;font:600 10px system-ui;color:#c5d0c0}.zbar{height:7px;background:#ffffff18;border-radius:4px;overflow:hidden}.zbar i{display:block;height:100%;background:#e37b22}@media (max-width:420px){.shoplist.cards{display:flex;flex-direction:column}.shoprow{flex-wrap:wrap}.zarm-view{max-width:none;height:190px}}@media (pointer:fine){.zfps-stick,.zfps-fire{display:none}}';
       document.head.append(st);
     }
     const menus = app.menus;
