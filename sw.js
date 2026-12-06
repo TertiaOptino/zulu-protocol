@@ -40,6 +40,7 @@ self.addEventListener('fetch', e => {
   const req = e.request; if (req.method !== 'GET') return;
   const url = new URL(req.url); if (url.origin !== location.origin || !req.url.startsWith(SCOPE)) return;
   if (/\/version\.json$/.test(url.pathname) || /\/sw\.js$/.test(url.pathname)) return; // version and the worker script stay on the network
+  if (url.pathname.endsWith('/uhf') || url.pathname.includes('/uhf/')) return; // separate game at /uhf/; do not cache or rewrite it
   const bust = /[?&](?:v|zulu-upd)=/.test(url.search);
   if ((url.pathname === ROOT || clean(req.url) === INDEX) && bust) return e.respondWith(fetch(req.url, { cache: 'no-store', credentials: 'same-origin' }).catch(() => caches.open(CACHE).then(c => c.match(INDEX)).then(h => h || Response.error())));
   const page = url.pathname === ROOT || clean(req.url) === INDEX;

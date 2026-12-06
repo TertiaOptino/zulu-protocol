@@ -1,0 +1,19 @@
+{
+  "name": "The Federation's Edge",
+  "short_name": "The Federation's Edge",
+  "description": "Command a flagship bridge and one battle on Voss, from orbit down to a rifle.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#07080c",
+  "theme_color": "#07080c",
+  "lang": "en",
+  "icons": [
+    {
+      "src": "favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

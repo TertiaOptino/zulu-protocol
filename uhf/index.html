@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>The Federation's Edge</title>
+<meta name="theme-color" content="#07080c">
+<meta name="color-scheme" content="dark">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="The Federation's Edge">
+<meta name="application-name" content="The Federation's Edge">
+<link rel="icon" href="./favicon.svg" type="image/svg+xml">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="stylesheet" href="./css/game.css">
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="fade"></div>
+<div id="vignette"></div>
+<div id="title-screen">
+  <div class="ts-grain" aria-hidden="true"></div>
+  <div class="ts-copy">
+    <p class="ts-kicker">United Human Federation</p>
+    <h1 data-title>The Federation's Edge</h1>
+    <div class="ts-rule"></div>
+    <p class="ts-lore">After the Event, the United Human Federation set its capital at Tertia, on Mars. The Senate's army is vast: core regiments in full plate, conscript hosts in older kit. On Voss they meet the Alliance of the Sun, an oath-bound splinter of human worlds. This war is one galaxy. The others are at war, or at peace, on their own.</p>
+    <button id="enter" type="button">Enter the bridge</button>
+    <p class="ts-hint" id="hint"></p>
+  </div>
+</div>
+<div id="hud">
+  <header class="top">
+    <div>
+      <strong data-title>The Federation's Edge</strong>
+      <small id="loc">UHS Resolution</small>
+    </div>
+    <p id="obj"></p>
+    <div class="top-meta">
+      <b id="band">Flag bridge</b>
+      <span id="build"></span>
+      <span id="fps"></span>
+    </div>
+  </header>
+  <p id="result"></p>
+  <div class="warbar">
+    <div class="bar uha"><i id="uha-bar"></i></div>
+    <div class="bar aots"><i id="aots-bar"></i></div>
+    <small id="split"></small>
+  </div>
+  <div class="orders only-strat">
+    <button type="button" data-order="push">Press</button>
+    <button type="button" data-order="hold">Hold</button>
+    <button type="button" data-order="screen">Screen the spire</button>
+  </div>
+  <div class="ladder only-strat">
+    <button type="button" data-zoom="1">Orbit</button>
+    <button type="button" data-zoom="0.8">Region</button>
+    <button type="button" data-zoom="0.48">City</button>
+    <button type="button" data-zoom="0.16">Squad</button>
+    <button type="button" data-zoom="0">Eyes</button>
+    <input id="zoom" type="range" min="0" max="1000" value="800" aria-label="Zoom">
+  </div>
+  <p id="prompt"></p>
+  <div id="cross" class="only-fps"></div>
+  <div class="vitals only-fps">
+    <div class="hp"><i id="hp"></i></div>
+    <span id="ammo">30  |  150</span>
+  </div>
+  <div id="joy" class="joy"><i id="knob"></i></div>
+  <div class="actions">
+    <button id="btn-zoom-out" class="only-zoom" type="button" aria-label="Zoom out">−</button>
+    <button id="btn-zoom-in" class="only-zoom" type="button" aria-label="Zoom in">+</button>
+    <button id="btn-sprint" class="touch-only" type="button">Run</button>
+    <button id="btn-reload" class="only-fps" type="button">Reload</button>
+    <button id="btn-use" type="button" hidden>War map</button>
+    <button id="btn-skip" type="button" hidden>Skip</button>
+    <button id="btn-fire" class="only-fps" type="button" aria-label="Fire"></button>
+    <button id="btn-menu" type="button" aria-label="Menu">Menu</button>
+  </div>
+</div>
+<div id="sheet" class="panel" hidden>
+  <header>
+    <h2>War map · Voss</h2>
+    <button id="btn-close" type="button">Close</button>
+  </header>
+  <p>One planet, in the one galaxy this war covers. Core regiments wear full plate. Conscript hosts fill the line in older kit. The Alliance of the Sun holds Grey Spire under an old oath.</p>
+  <div id="sector-list"></div>
+  <p id="sector-brief"></p>
+  <button id="btn-descend" class="primary" type="button">Descend</button>
+</div>
+<div id="menu" class="panel" hidden>
+  <h2 data-title>The Federation's Edge</h2>
+  <button id="btn-resume" type="button">Resume</button>
+  <button id="btn-bridge" type="button">Return to the bridge</button>
+  <button id="btn-audio" type="button">Sound on</button>
+  <label>Look <input id="sens" type="range" min="20" max="90" value="50"></label>
+</div>
+<p id="boot-error"></p>
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>

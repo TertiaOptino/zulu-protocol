@@ -1,0 +1,8 @@
+{
+  "name": "three",
+  "version": "0.170.0",
+  "revision": "170",
+  "file": "three.module.js",
+  "source": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "license": "MIT"
+}
