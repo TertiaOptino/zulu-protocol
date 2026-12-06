@@ -115,6 +115,8 @@ h1, [data-title] { font-weight: 560; }
 #title-screen.ready #enter { animation-play-state: running; }
 
 #hud { position: fixed; inset: 0; z-index: 5; pointer-events: none; }
+#module-hud { position: absolute; left: 12px; right: 12px; top: auto; bottom: max(8px, env(safe-area-inset-bottom)); display: flex; flex-wrap: wrap; gap: 6px; max-width: 46vw; }
+#module-hud p, #module-hud button { pointer-events: auto; margin: 0; font-size: 11px; letter-spacing: 0.06em; }
 #hud button, #hud input, #joy { pointer-events: auto; }
 body:not(.playing) #hud { visibility: hidden; }
 .top {

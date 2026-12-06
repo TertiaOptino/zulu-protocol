@@ -8,7 +8,8 @@ import { makeBridgeTextures, makePlanetTexture, makeWarMapTexture } from "./mate
 import { createSim } from "./sim.js";
 import { makeViewRifle } from "./soldier.js";
 import { GAME_TITLE } from "./title.js";
-import { BATTLE_ORIGIN, DROP, SECTORS, feetAt } from "./world.js";
+import { BATTLE_ORIGIN, DROP, FACTION, SECTORS, feetAt, heightAt } from "./world.js";
+import { initModules, lodTier, LOD_DISTANCES, updateModules } from "./modules/registry.js";
 
 const canvas = document.getElementById("c");
 const titleScreen = document.getElementById("title-screen");
@@ -667,6 +668,7 @@ function frame(now) {
   }
   applyVisibility();
   tuneFog();
+  updateModules(dt);
   updateHud(dt);
   audio.setHum(mode === "fps" || mode === "dead" ? "fps" : mode === "strategic" ? "battle" : "bridge");
   renderer.render(scene, camera);
@@ -781,6 +783,38 @@ window.__EDGE = edge;
 
 bootDom();
 applyVisibility();
+const moduleHud = document.getElementById("module-hud");
+initModules({
+  scene,
+  camera,
+  renderer,
+  input: controls,
+  battle: {
+    stats() { return sim.stats(); },
+    origin: BATTLE_ORIGIN,
+    heightAt,
+  },
+  factions: FACTION,
+  lod: { detail: LOD_DISTANCES.detail, mid: LOD_DISTANCES.mid, tier: lodTier },
+  hud: {
+    mount(el) { moduleHud?.append(el); },
+    setLine(id, text) {
+      if (!moduleHud) return;
+      let node = moduleHud.querySelector(`[data-line="${id}"]`);
+      if (!text) { node?.remove(); return; }
+      if (!node) {
+        node = document.createElement("p");
+        node.dataset.line = id;
+        moduleHud.append(node);
+      }
+      node.textContent = text;
+    },
+  },
+  THREE,
+}).catch((err) => {
+  const el = document.getElementById("boot-error");
+  if (el) el.textContent = err && err.message ? err.message : "A module failed to start.";
+});
 requestAnimationFrame(frame);
 
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {

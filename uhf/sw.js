@@ -18,6 +18,7 @@ const ASSETS = [
   "./js/controls.js",
   "./js/bridge.js",
   "./js/battleview.js",
+  "./js/modules/registry.js",
   "./vendor/three.module.js",
   "./vendor/VENDOR.json",
 ];
