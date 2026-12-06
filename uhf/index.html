@@ -1,6 +1,37 @@
 <!doctype html>
 <html lang="en">
 <head>
+<script>
+/* Run before anything else. A Zulu worker registered at the site root also covers /uhf/.
+   If one is controlling this page, drop it and load once more from the network. */
+(function () {
+  if (!("serviceWorker" in navigator)) return;
+  var path = location.pathname;
+  if (path.indexOf("/uhf/") === -1 && !/\/uhf$/.test(path)) return;
+  navigator.serviceWorker.addEventListener("message", function (e) {
+    var d = e.data || {};
+    if (d.type === "zulu-uhf-ping" && e.ports && e.ports[0]) e.ports[0].postMessage({ uhf: true });
+  });
+  var ctrl = navigator.serviceWorker.controller;
+  if (!ctrl || ctrl.scriptURL.indexOf("/uhf/") !== -1) {
+    navigator.serviceWorker.register("./sw.js", { scope: "./", updateViaCache: "none" }).catch(function () {});
+    return;
+  }
+  try { ctrl.postMessage({ type: "zulu-release-uhf" }); } catch (e) {}
+  navigator.serviceWorker.getRegistrations().then(function (regs) {
+    var jobs = [];
+    for (var i = 0; i < regs.length; i++) {
+      var active = regs[i].active;
+      if (active && active.scriptURL.indexOf("/uhf/") === -1) jobs.push(regs[i].unregister());
+    }
+    return Promise.all(jobs);
+  }).then(function () {
+    if (sessionStorage.getItem("uhf-released") === "1") return;
+    sessionStorage.setItem("uhf-released", "1");
+    location.reload();
+  }).catch(function () {});
+})();
+</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>The Federation's Edge</title>
