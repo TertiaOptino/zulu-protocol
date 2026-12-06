@@ -390,14 +390,15 @@ export function createBattleView(sim) {
         far[fac].setColorAt(slot, tint.setRGB(0.35, 0.32, 0.3));
         continue;
       }
+      const low = sim.suppress[i] > 0.25;
       if (dist < 36 && dc[fac] < detail[fac].instanceMatrix.count) {
-        const bob = Math.sin(time * 7 + i) * 0.035;
-        write(detail[fac], dc[fac]++, px, py + bob, pz, sim.yaw[i]);
+        const bob = low ? 0 : Math.sin(time * 7 + i) * 0.035;
+        write(detail[fac], dc[fac]++, px, py + bob, pz, sim.yaw[i], 1, low ? 0.72 : 1);
       } else if (dist < 140 && mc[fac] < mid[fac].instanceMatrix.count) {
-        write(mid[fac], mc[fac]++, px, py, pz, sim.yaw[i]);
+        write(mid[fac], mc[fac]++, px, py, pz, sim.yaw[i], 1, low ? 0.72 : 1);
       } else if (fc[fac] < far[fac].instanceMatrix.count) {
         const slot = fc[fac]++;
-        write(far[fac], slot, px, py, pz, sim.yaw[i], 0.78, 1.9);
+        write(far[fac], slot, px, py, pz, sim.yaw[i], low ? 0.7 : 0.78, low ? 1.2 : 1.9);
         const k = 0.86 + ((i * 17) % 11) * 0.012;
         tint.setRGB(k, k, k);
         far[fac].setColorAt(slot, tint);

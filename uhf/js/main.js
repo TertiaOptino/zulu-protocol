@@ -92,6 +92,7 @@ let reserve = 150;
 let gunCool = 0;
 let reloading = 0;
 let recoil = 0;
+let recoilYaw = 0;
 let bob = 0;
 let deadT = 0;
 let invuln = 0;
@@ -411,6 +412,16 @@ function moveYawPitch(dtLookScale) {
   if (right.lengthSq() > 0.0001) right.normalize();
 }
 
+function glide(body, wishX, wishZ, dt, top, accel) {
+  if (body.vx === undefined) body.vx = 0;
+  if (body.vz === undefined) body.vz = 0;
+  const k = 1 - Math.exp(-dt * accel);
+  body.vx += (wishX * top - body.vx) * k;
+  body.vz += (wishZ * top - body.vz) * k;
+  if (body.vx < 0.02 && body.vx > -0.02) body.vx = 0;
+  if (body.vz < 0.02 && body.vz > -0.02) body.vz = 0;
+}
+
 function tryStep(x, z, nx, nz, blocked) {
   if (blocked(x, z)) return { x: nx, z: nz };
   let ox = x;
@@ -425,10 +436,17 @@ function fireRifle() {
   gunCool = 0.11;
   ammo -= 1;
   recoil = Math.min(0.12, recoil + 0.028);
+  recoilYaw += (Math.random() - 0.5) * 0.018;
   audio.shot();
   const flash = rifle.userData.flash;
   flash.material.opacity = 1;
   ahead.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+  const speed = Math.hypot(soldier.vx || 0, soldier.vz || 0);
+  const spread = speed > 3.2 ? 0.02 : speed > 0.5 ? 0.008 : 0.002;
+  ahead.x += (Math.random() - 0.5) * spread;
+  ahead.y += (Math.random() - 0.5) * spread * 0.55;
+  ahead.z += (Math.random() - 0.5) * spread;
+  ahead.normalize();
   const ox = soldier.x;
   const oy = soldier.y + 1.62;
   const oz = soldier.z;
@@ -436,8 +454,9 @@ function fireRifle() {
   const hit = sim.ray(ox, oy, oz, ahead.x, ahead.y, ahead.z, wall);
   const cross = document.getElementById("cross");
   if (hit) {
-    if (hit.kind === 1) sim.hurt(hit.index, 34);
-    else sim.hurtVehicle(hit.index, 20);
+    const fall = hit.t > 36 ? Math.max(0.38, 1 - (hit.t - 36) / 120) : 1;
+    if (hit.kind === 1) sim.hurt(hit.index, 34 * fall);
+    else sim.hurtVehicle(hit.index, 18 * fall);
     cross?.classList.add("hit");
   }
 }
@@ -538,13 +557,17 @@ function frame(now) {
     if (mode === "bridge") {
       moveYawPitch(1);
       const mv = controls.move();
-      const sp = dt * (controls.sprint ? 6.4 : 3.5);
-      const nx = feet.x + (ahead.x * mv.y + right.x * mv.x) * sp;
-      const nz = feet.z + (ahead.z * mv.y + right.z * mv.x) * sp;
+      const moving = mv.x !== 0 || mv.y !== 0;
+      glide(feet, ahead.x * mv.y + right.x * mv.x, ahead.z * mv.y + right.z * mv.x, dt, controls.sprint ? 5.4 : 3.25, moving ? 8 : 11);
+      const nx = feet.x + feet.vx * dt;
+      const nz = feet.z + feet.vz * dt;
       const stepped = tryStep(feet.x, feet.z, nx, nz, bridge.blocked);
+      if (stepped.x === feet.x) feet.vx = 0;
+      if (stepped.z === feet.z) feet.vz = 0;
       feet.x = stepped.x;
       feet.z = stepped.z;
-      camera.position.set(feet.x, 1.68, feet.z);
+      const deckBob = moving ? Math.sin(t * 9) * 0.012 : 0;
+      camera.position.set(feet.x, 1.68 + deckBob, feet.z);
       writeLook();
       if (controls.consumeInteract() && Math.hypot(feet.x, feet.z) < 3.25) openHolo();
     } else {
@@ -584,20 +607,28 @@ function frame(now) {
     } else {
       moveYawPitch(1);
       pitch += recoil;
+      yaw += recoilYaw;
       recoil *= Math.exp(-dt * 7);
+      recoilYaw *= Math.exp(-dt * 8);
       writeLook();
       const mv = controls.move();
-      const sp = dt * (controls.sprint ? 7.5 : 4.35);
-      const nx = soldier.x + (ahead.x * mv.y + right.x * mv.x) * sp;
-      const nz = soldier.z + (ahead.z * mv.y + right.z * mv.x) * sp;
+      const moving = mv.x !== 0 || mv.y !== 0;
+      glide(soldier, ahead.x * mv.y + right.x * mv.x, ahead.z * mv.y + right.z * mv.x, dt, controls.sprint ? 6.4 : 4.05, moving ? 9 : 12);
+      const nx = soldier.x + soldier.vx * dt;
+      const nz = soldier.z + soldier.vz * dt;
       const stepped = tryStep(soldier.x, soldier.z, nx, nz, (x, z) => {
         if (x < -670 || x > 670 || z < -560 || z > 560) return true;
         return view.solidAt(x, z);
       });
+      if (stepped.x === soldier.x) soldier.vx = 0;
+      if (stepped.z === soldier.z) soldier.vz = 0;
       soldier.x = stepped.x;
       soldier.z = stepped.z;
       soldier.y = feetAt(soldier.x, soldier.z);
-      camera.position.set(BATTLE_ORIGIN.x + soldier.x, soldier.y + 1.66, BATTLE_ORIGIN.z + soldier.z);
+      const speed = Math.hypot(soldier.vx, soldier.vz);
+      bob += dt * speed * 1.7;
+      const bobY = speed > 0.35 ? Math.sin(bob * 2) * 0.032 * Math.min(1, speed / 4) : 0;
+      camera.position.set(BATTLE_ORIGIN.x + soldier.x, soldier.y + 1.66 + bobY, BATTLE_ORIGIN.z + soldier.z);
       writeLook();
       gunCool = Math.max(0, gunCool - dt);
       if (reloading > 0) {
@@ -618,7 +649,6 @@ function frame(now) {
         soldier.hp = Math.min(100, soldier.hp + 18 * dt);
       }
       invuln = Math.max(0, invuln - dt);
-      bob += dt * (Math.abs(mv.x) + Math.abs(mv.y)) * 8;
       const narrowGun = innerWidth < 720;
       rifle.position.x = (narrowGun ? 0.04 : 0.22) + Math.cos(bob * 0.5) * 0.006;
       rifle.position.y = (narrowGun ? -0.34 : -0.22) + Math.sin(bob) * 0.012 - (reloading > 0 ? 0.06 : 0);

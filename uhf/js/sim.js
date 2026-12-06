@@ -73,6 +73,7 @@ export function createSim(opts = {}) {
   const squadSlot = new Uint8Array(n);
   const target = new Int32Array(n);
   target.fill(-1);
+  const suppress = new Float32Array(n);
 
   let cursor = 0;
   function spawn(fac, count, x0, x1, z0, z1, squadN) {
@@ -192,10 +193,27 @@ export function createSim(opts = {}) {
     evN++;
   }
 
+  function splashSuppress(i) {
+    const ci = cellZ(z[i]) * GW + cellX(x[i]);
+    let j = head[ci];
+    let seen = 0;
+    while (j >= 0 && seen < 5) {
+      if (j !== i && alive[j] && !hostile(faction[i], faction[j])) {
+        const nextSup = suppress[j] + 0.55;
+        suppress[j] = nextSup > 1.8 ? 1.8 : nextSup;
+        seen++;
+      }
+      j = next[j];
+    }
+  }
+
   function hurt(i, amount) {
     if (!alive[i]) return false;
     const armour = faction[i] === FACTION.CORE ? 0.62 : faction[i] === FACTION.CONSCRIPT ? 1.12 : 0.84;
     hp[i] -= amount * armour;
+    const nextSup = suppress[i] + 1.05;
+    suppress[i] = nextSup > 2.4 ? 2.4 : nextSup;
+    splashSuppress(i);
     if (hp[i] <= 0) {
       alive[i] = 0;
       killed[faction[i]]++;
@@ -294,6 +312,39 @@ export function createSim(opts = {}) {
     return best;
   }
 
+  function behindCover(px, pz, threatX) {
+    if (cellBlocked(px, pz)) return false;
+    const dx = threatX - px;
+    if (dx > 6) return cellBlocked(px + 10, pz);
+    if (dx < -6) return cellBlocked(px - 10, pz);
+    return false;
+  }
+
+  const seek = { x: 0, z: 0, ok: false };
+  function tryCover(nx, nz, threatX) {
+    if (nx < -680 || nx > 680 || nz < -580 || nz > 580) return false;
+    if (cellBlocked(nx, nz) || !behindCover(nx, nz, threatX)) return false;
+    seek.x = nx;
+    seek.z = nz;
+    seek.ok = true;
+    return true;
+  }
+  function seekCover(px, pz, threatX) {
+    seek.ok = false;
+    const back = threatX > px ? -10 : 10;
+    if (tryCover(px, pz + 12, threatX)) return;
+    if (tryCover(px, pz - 12, threatX)) return;
+    tryCover(px + back, pz, threatX);
+  }
+
+  function losClear(ax, az, bx, bz) {
+    for (let s = 1; s <= 3; s++) {
+      const u = s / 4;
+      if (cellBlocked(ax + (bx - ax) * u, az + (bz - az) * u)) return false;
+    }
+    return true;
+  }
+
   function clampUnit(i) {
     if (x[i] < -680) x[i] = -680;
     if (x[i] > 680) x[i] = 680;
@@ -349,10 +400,22 @@ export function createSim(opts = {}) {
       const fac = faction[i];
       const st = STATS[fac];
       cool[i] -= dt;
+      if (suppress[i] > 0) suppress[i] -= dt;
+      if (suppress[i] < 0) suppress[i] = 0;
       const L = lane[i];
       const side = fac === FACTION.AOTS ? 1 : -1;
+      const threat = frontX[L] + side * -12;
+      const own = fac === FACTION.AOTS ? aotsP[L] : uhaP[L];
+      const foeN = fac === FACTION.AOTS ? uhaP[L] : aotsP[L];
+      const broken = order !== "push" && own + 8 < foeN * 0.7;
+      const covered = behindCover(x[i], z[i], threat);
       let tx = frontX[L] + side * (fac === FACTION.CORE ? 9 : 18);
       let tz = z[i];
+      if (!squad[i] && Math.abs(x[i] - tx) > 26) {
+        const band = i % 6;
+        if (band === 0) tz += 22;
+        else if (band === 1) tz -= 22;
+      }
 
       if (squad[i] && ctx.playerActive) {
         const s = squadSlot[i];
@@ -360,11 +423,32 @@ export function createSim(opts = {}) {
         const lateral = (s - 3.5) * 1.25;
         tx = ctx.px - ctx.fx * back + ctx.rx * lateral;
         tz = ctx.pz - ctx.fz * back + ctx.rz * lateral;
+      } else if (order === "screen" && fac !== FACTION.AOTS) {
+        tx = 40;
+        tz = z[i] * 0.35;
+      } else if (broken) {
+        tx = frontX[L] + side * 36;
+      } else if (suppress[i] > 0.2) {
+        seekCover(x[i], z[i], threat);
+        if (seek.ok) {
+          tx = seek.x;
+          tz = seek.z;
+        } else if (!(order === "push" && fac === FACTION.CORE)) {
+          tx = x[i];
+          tz = z[i];
+        }
+      } else if (covered && !(order === "push" && fac === FACTION.CORE)) {
+        tx = x[i];
+        tz = z[i];
       } else if (target[i] >= 0 && alive[target[i]]) {
         const ex = x[target[i]] - x[i];
         const ez = z[target[i]] - z[i];
         const d = Math.hypot(ex, ez);
-        if (d < st.range && d > 7) {
+        const blockedLane = cellBlocked(x[i] + (ex > 0 ? 8 : -8), z[i]);
+        if (blockedLane && d < st.range) {
+          tz = z[i] + ((i & 1) ? 14 : -14);
+          tx = x[i];
+        } else if (d < st.range && d > 7) {
           tx = x[i] + ex * 0.35;
           tz = z[i] + ez * 0.35;
         } else if (d <= 7) {
@@ -378,8 +462,10 @@ export function createSim(opts = {}) {
       let dx = tx - ox;
       let dz = tz - oz;
       const dist = Math.hypot(dx, dz);
+      let speed = st.speed;
+      if (suppress[i] > 0.2) speed *= order === "push" && fac === FACTION.CORE ? 0.8 : 0.42;
       if (dist > 0.35) {
-        const stepLen = Math.min(st.speed * dt, dist);
+        const stepLen = Math.min(speed * dt, dist);
         x[i] = ox + (dx / dist) * stepLen;
         z[i] = oz + (dz / dist) * stepLen;
         if (cellBlocked(x[i], z[i])) {
@@ -395,6 +481,9 @@ export function createSim(opts = {}) {
           }
         }
         yaw[i] = Math.atan2(z[i] - oz, x[i] - ox);
+      } else {
+        const face = threat - x[i];
+        if (face > 1 || face < -1) yaw[i] = Math.atan2(0, face);
       }
       clampUnit(i);
 
@@ -424,7 +513,8 @@ export function createSim(opts = {}) {
           const px = ctx.px - x[i];
           const pz = ctx.pz - z[i];
           const pd = px * px + pz * pz;
-          if (pd < st.range * st.range && pd > 9 && rand() < st.acc * 0.55) {
+          const accShot = suppress[i] > 0.2 ? st.acc * 0.22 : st.acc * 0.55;
+          if (pd < st.range * st.range && pd > 9 && losClear(x[i], z[i], ctx.px, ctx.pz) && rand() < accShot) {
             pDmg += 3.1;
             cool[i] = st.rate;
             shotPlayer = true;
@@ -434,13 +524,23 @@ export function createSim(opts = {}) {
         if (!shotPlayer) {
           const foe = findEnemyAt(x[i], z[i], fac, st.range);
           target[i] = foe;
-          if (foe >= 0 && rand() < st.acc) {
-            hurt(foe, st.dmg);
-            cool[i] = st.rate;
-            const cdx = x[i] - camx;
-            const cdz = z[i] - camz;
-            if (cdx * cdx + cdz * cdz < near2 || rand() < 0.04) {
-              emit(1, x[i], y[i] + 1.35, z[i], x[foe], y[foe] + 1.0, z[foe], fac);
+          if (foe >= 0 && losClear(x[i], z[i], x[foe], z[foe])) {
+            const distF = Math.hypot(x[foe] - x[i], z[foe] - z[i]);
+            const fall = 0.5 + 0.5 * (1 - distF / st.range);
+            let acc = st.acc * fall;
+            if (suppress[i] > 0.2) acc *= 0.4;
+            if (behindCover(x[foe], z[foe], x[i])) acc *= 0.5;
+            if (covered) acc *= 1.12;
+            if (rand() < acc) {
+              hurt(foe, st.dmg * (0.62 + 0.38 * fall));
+              cool[i] = st.rate;
+              const cdx = x[i] - camx;
+              const cdz = z[i] - camz;
+              if (cdx * cdx + cdz * cdz < near2 || rand() < 0.04) {
+                emit(1, x[i], y[i] + 1.35, z[i], x[foe], y[foe] + 1.0, z[foe], fac);
+              }
+            } else {
+              cool[i] = 0.18;
             }
           } else if (foe >= 0) {
             cool[i] = 0.18;
@@ -553,6 +653,7 @@ export function createSim(opts = {}) {
       lane[i] = laneOf(zz);
       cool[i] = 0.8;
       target[i] = -1;
+      suppress[i] = 0;
       yaw[i] = fac === FACTION.AOTS ? Math.PI : 0;
       need--;
     }
@@ -672,7 +773,7 @@ export function createSim(opts = {}) {
 
   return {
     n,
-    x, z, y, yaw, hp, faction, alive, squad,
+    x, z, y, yaw, hp, faction, alive, squad, suppress,
     vn, vx, vz, vy, vyaw, vhp, vkind, vfac, valive,
     frontX,
     lanes: LANES,
@@ -727,12 +828,21 @@ export function selfCheck() {
     if (hit && hit.kind === 1) hitOk = true;
     break;
   }
+  let supOk = false;
+  for (let i = 0; i < push.sim.n; i++) {
+    if (!push.sim.alive[i]) continue;
+    push.sim.hurt(i, 4);
+    supOk = push.sim.suppress[i] > 0 && push.sim.alive[i] === 1;
+    break;
+  }
+  if (!supOk) notes.push("suppress missed");
   const killed = push.st.killedCore + push.st.killedCon + push.st.killedAots;
   const ok = !push.nan && !hold.nan
     && push.st.core > 100 && push.st.conscript > 100 && push.st.aots > 100
     && killed > 8
     && push.front > hold.front + 0.4
     && hitOk
+    && supOk
     && push.st.shells > 0;
   if (!hitOk) notes.push("ray missed");
   if (!(push.st.shells > 0)) notes.push("no shells");
