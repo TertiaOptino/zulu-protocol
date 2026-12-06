@@ -733,23 +733,28 @@
   }
   function tyreGeo(kit) {
     if (kit.__tyre) return kit.__tyre;
-    const around = 40, across = 12;
+    const around = 56, across = 18;
     const pos = [], nrm = [], uv = [], idx = [];
     const ring = around + 1;
+    const R = 0.286, tube = 0.052;
     for (let j = 0; j <= across; j++) {
-      const side = j / across * 2 - 1;
-      const z = side * 0.118;
-      const crown = Math.cos(side * 1.2);
-      const baseR = 0.248 + 0.09 * crown * crown;
-      const slope = -Math.sin(side * 1.2) * 0.7;
+      const phi = (j / across - 0.5) * Math.PI * 1.55;
+      const crown = Math.cos(phi);
+      const side = Math.sin(phi);
       for (let i = 0; i <= around; i++) {
         const a = (i / around) * Math.PI * 2;
-        const groove = Math.abs(side) < 0.58 ? (0.5 + 0.5 * Math.sin(a * 14)) * 0.012 : 0;
-        const r = baseR - groove;
-        const nx = Math.cos(a), ny = Math.sin(a);
-        const nl = Math.hypot(1, slope) || 1;
-        pos.push(nx * r, ny * r, z);
-        nrm.push(nx / nl, ny / nl, slope / nl);
+        const onTread = crown > 0.55;
+        const block = onTread ? Math.cos(a * 22) * 0.0035 : 0;
+        const channel = onTread && (Math.abs(side - 0.18) < 0.035 || Math.abs(side + 0.18) < 0.035) ? -0.004 : 0;
+        const lift = tube + block + channel;
+        const rad = R + lift * crown;
+        const z = lift * side * 1.05;
+        const nx = Math.cos(a) * crown;
+        const ny = Math.sin(a) * crown;
+        const nz = side;
+        const nl = Math.hypot(nx, ny, nz) || 1;
+        pos.push(Math.cos(a) * rad, Math.sin(a) * rad, z);
+        nrm.push(nx / nl, ny / nl, nz / nl);
         uv.push(i / around, j / across);
       }
     }
@@ -763,41 +768,60 @@
   function hubGeo(kit) {
     if (kit.__hub) return kit.__hub;
     const pos = [], nrm = [], uv = [], idx = [];
-    const segs = 22;
-    const disc = (z, r, sign) => {
-      const base = pos.length / 3;
-      pos.push(0, 0, z); nrm.push(0, 0, sign); uv.push(0.5, 0.5);
-      for (let i = 0; i <= segs; i++) {
-        const a = i / segs * Math.PI * 2;
-        pos.push(Math.cos(a) * r, Math.sin(a) * r, z);
-        nrm.push(0, 0, sign);
-        uv.push(0.5 + Math.cos(a) * 0.5, 0.5 + Math.sin(a) * 0.5);
+    const segs = 28, bands = 8;
+    const dome = (sign) => {
+      for (let j = 0; j <= bands; j++) {
+        const t = j / bands;
+        const phi = t * Math.PI * 0.5;
+        const r = Math.cos(phi) * 0.228;
+        const z = sign * (0.02 + Math.sin(phi) * 0.045);
+        const nz = Math.sin(phi) * sign;
+        const nr = Math.cos(phi);
+        for (let i = 0; i <= segs; i++) {
+          const a = i / segs * Math.PI * 2;
+          pos.push(Math.cos(a) * r, Math.sin(a) * r, z);
+          nrm.push(Math.cos(a) * nr, Math.sin(a) * nr, nz);
+          uv.push(i / segs, t);
+        }
       }
-      for (let i = 0; i < segs; i++) {
-        if (sign > 0) idx.push(base, base + 1 + i, base + 2 + i);
-        else idx.push(base, base + 2 + i, base + 1 + i);
+      const base = (pos.length / 3) - (bands + 1) * (segs + 1);
+      for (let j = 0; j < bands; j++) for (let i = 0; i < segs; i++) {
+        const a = base + j * (segs + 1) + i;
+        const b = a + segs + 1;
+        if (sign > 0) idx.push(a, b, a + 1, a + 1, b, b + 1);
+        else idx.push(a, a + 1, b, a + 1, b + 1, b);
+      }
+      const cap = pos.length / 3;
+      pos.push(0, 0, sign * 0.078); nrm.push(0, 0, sign); uv.push(0.5, 0.5);
+      for (let i = 0; i <= 12; i++) {
+        const a = i / 12 * Math.PI * 2;
+        pos.push(Math.cos(a) * 0.032, Math.sin(a) * 0.032, sign * 0.07);
+        nrm.push(Math.cos(a) * 0.35, Math.sin(a) * 0.35, sign);
+        uv.push(i / 12, 1);
+      }
+      for (let i = 0; i < 12; i++) {
+        if (sign > 0) idx.push(cap, cap + 1 + i, cap + 2 + i);
+        else idx.push(cap, cap + 2 + i, cap + 1 + i);
+      }
+      for (let b = 0; b < 5; b++) {
+        const a = b / 5 * Math.PI * 2 + 0.2;
+        const cx = Math.cos(a) * 0.12, cy = Math.sin(a) * 0.12;
+        const lug = pos.length / 3;
+        pos.push(cx, cy, sign * 0.072); nrm.push(0, 0, sign); uv.push(0.5, 0.5);
+        for (let i = 0; i <= 8; i++) {
+          const t = i / 8 * Math.PI * 2;
+          pos.push(cx + Math.cos(t) * 0.02, cy + Math.sin(t) * 0.02, sign * 0.052);
+          nrm.push(Math.cos(t), Math.sin(t), sign * 0.4);
+          uv.push(i / 8, 1);
+        }
+        for (let i = 0; i < 8; i++) {
+          if (sign > 0) idx.push(lug, lug + 1 + i, lug + 2 + i);
+          else idx.push(lug, lug + 2 + i, lug + 1 + i);
+        }
       }
     };
-    disc(0.078, 0.168, 1);
-    disc(-0.078, 0.168, -1);
-    disc(0.1, 0.055, 1);
-    disc(-0.1, 0.055, -1);
-    for (const sign of [1, -1]) for (let b = 0; b < 5; b++) {
-      const a = b / 5 * Math.PI * 2 + 0.3;
-      const cx = Math.cos(a) * 0.105, cy = Math.sin(a) * 0.105;
-      const base = pos.length / 3;
-      pos.push(cx, cy, sign * 0.112); nrm.push(0, 0, sign); uv.push(0.5, 0.5);
-      for (let i = 0; i <= 8; i++) {
-        const t = i / 8 * Math.PI * 2;
-        pos.push(cx + Math.cos(t) * 0.02, cy + Math.sin(t) * 0.02, sign * 0.09);
-        nrm.push(Math.cos(t), Math.sin(t), sign * 0.35);
-        uv.push(i / 8, 1);
-      }
-      for (let i = 0; i < 8; i++) {
-        if (sign > 0) idx.push(base, base + 1 + i, base + 2 + i);
-        else idx.push(base, base + 2 + i, base + 1 + i);
-      }
-    }
+    dome(1);
+    dome(-1);
     kit.__hub = buffGeo(kit, pos, nrm, uv, idx);
     return kit.__hub;
   }
