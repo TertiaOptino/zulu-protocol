@@ -456,55 +456,29 @@
     };
   }
   function mountGunView(canvas) {
-    const T = window.__THREE;
     const api = window.__zulu;
-    if (!T || !api || !api.gunMesh) return null;
-    const renderer = new T.WebGLRenderer({ canvas: canvas, antialias: true, alpha: false });
-    renderer.setClearColor(0x14181e, 1);
-    if (T.ACESFilmicToneMapping != null) renderer.toneMapping = T.ACESFilmicToneMapping;
-    if (T.SRGBColorSpace) renderer.outputColorSpace = T.SRGBColorSpace;
-    renderer.toneMappingExposure = 1.2;
-    const scene = new T.Scene();
-    scene.add(new T.HemisphereLight(0xdfe7f2, 0x3a3228, 1.25));
-    const key = new T.DirectionalLight(0xfff6ea, 2.6);
-    key.position.set(2.4, 3.2, 2.2);
-    scene.add(key);
-    const rim = new T.DirectionalLight(0xb7c6d8, 1.15);
-    rim.position.set(-2.6, 1.6, -1.8);
-    scene.add(rim);
-    const cam = new T.PerspectiveCamera(26, 1, 0.02, 30);
-    const holder = new T.Group();
-    scene.add(holder);
+    if (!api || !api.paintGun) return null;
+    const ctx = canvas.getContext('2d');
     let yaw = 0.45, current = '', alive = true;
     function setWeapon(id) {
-      if (!id || id === current) return;
+      if (!id) return;
       current = id;
-      while (holder.children.length) {
-        const ch = holder.children[0];
-        holder.remove(ch);
-        if (ch.geometry) ch.geometry.dispose();
-      }
-      try {
-        const mesh = api.gunMesh(id);
-        holder.add(mesh);
-        const sz = mesh.userData.size || { x: 0.1, y: 0.2, z: 0.6 };
-        const dist = Math.max(0.62, Math.max(sz.z, sz.y * 1.8) * 1.05);
-        cam.position.set(dist, Math.max(0.04, sz.y * 0.25), dist * 0.22);
-        cam.lookAt(0, 0, 0);
-      } catch (err) { /* a failed mesh leaves the last good gun spinning */ }
     }
     function frame() {
-      if (!alive || !canvas.isConnected) { renderer.dispose(); alive = false; return; }
-      const w = Math.max(2, canvas.clientWidth || 420);
-      const h = Math.max(2, canvas.clientHeight || 220);
+      if (!alive || !canvas.isConnected) { alive = false; return; }
+      const w = Math.max(2, Math.round(canvas.clientWidth || 420));
+      const h = Math.max(2, Math.round(canvas.clientHeight || 220));
       if (canvas.width !== w || canvas.height !== h) {
-        renderer.setSize(w, h, false);
-        cam.aspect = w / h;
-        cam.updateProjectionMatrix();
+        canvas.width = w;
+        canvas.height = h;
       }
       yaw += 0.012;
-      holder.rotation.y = yaw;
-      renderer.render(scene, cam);
+      if (current) {
+        try {
+          const src = api.paintGun(current, yaw, w, h);
+          if (src) ctx.drawImage(src, 0, 0, w, h);
+        } catch (err) { /* keep the last painted frame */ }
+      }
       requestAnimationFrame(frame);
     }
     requestAnimationFrame(frame);
@@ -517,7 +491,7 @@
     if (!document.getElementById('batch6css')) {
       const st = document.createElement('style');
       st.id = 'batch6css';
-      st.textContent = '.w1sbx-bar{position:fixed;left:8px;top:max(8px,env(safe-area-inset-top));bottom:auto;transform:none;z-index:30;display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-start;max-width:min(520px,calc(100vw - 16px));background:#101410e6;color:#def;border:1px solid #6a8;border-radius:8px;padding:4px}.w1sbx-b,.w1sbx-chip{font:600 13px system-ui;color:#def;background:#ffffff14;border:1px solid #ffffff30;border-radius:8px;padding:6px 8px;min-height:36px}.w1sbx-chip.on{background:#2a6a3a}.w1sbx-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px}.w1sbx-map{text-align:left;color:#e8efe4;background:#ffffff10;border:1px solid #ffffff28;border-radius:8px;padding:8px}.zfps{position:fixed;left:12px;bottom:78px;z-index:28;display:none;gap:8px;align-items:flex-end}.zfps.on{display:flex}.zfps-stick{width:108px;height:108px;border-radius:50%;background:#0006;border:1px solid #fff4;touch-action:none}.zfps-fire{width:84px;height:84px;border-radius:50%;background:#e37b22;border:0;color:#1a1008;font:800 14px system-ui}.zfps-btn{font:700 13px system-ui;background:#12160fd0;color:#d7e4c8;border:1px solid #6a8a55;border-radius:8px;padding:6px 8px;min-height:36px}.zcred{margin-top:14px;padding-top:8px;border-top:1px solid #334;line-height:1.45}.zcred p{margin:8px 0}.w1shop{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}.w1shop-card{background:#14181c;border:1px solid #ffffff22;border-radius:10px;padding:8px;color:#e8efe4}.w1thumb{width:100%;height:auto;background:#0e1216;border-radius:8px}.zarm{display:flex;flex-direction:column;gap:8px;margin:0 0 10px}.zarm-view{width:100%;max-width:520px;height:220px;display:block;background:#14181e;border-radius:10px}.zarm-name{font:700 14px/1.2 system-ui;color:#f2f4ef;letter-spacing:.04em}.zarm-ops{display:flex;flex-wrap:wrap;gap:6px}.zarm-op{font:600 12px system-ui;background:#1c232c;color:#e8efe4;border:1px solid #ffffff22;border-radius:8px;padding:6px 8px;min-height:36px}.mk-card.on,.shoprow.on{box-shadow:inset 0 0 0 2px #e37b22}.zbars{display:grid;grid-template-columns:52px 1fr;gap:2px 6px;align-items:center;margin-top:4px;font:600 10px system-ui;color:#c5d0c0}.zbar{height:7px;background:#ffffff18;border-radius:4px;overflow:hidden}.zbar i{display:block;height:100%;background:#e37b22}@media (max-width:420px){.shoplist.cards{display:flex;flex-direction:column}.shoprow{flex-wrap:wrap}.zarm-view{max-width:none;height:190px}}@media (pointer:fine){.zfps-stick,.zfps-fire{display:none}}';
+      st.textContent = '.w1sbx-bar{position:fixed;left:8px;top:max(8px,env(safe-area-inset-top));bottom:auto;transform:none;z-index:30;display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-start;max-width:min(520px,calc(100vw - 16px));background:#101410e6;color:#def;border:1px solid #6a8;border-radius:8px;padding:4px}.w1sbx-b,.w1sbx-chip{font:600 13px system-ui;color:#def;background:#ffffff14;border:1px solid #ffffff30;border-radius:8px;padding:6px 8px;min-height:36px}.w1sbx-chip.on{background:#2a6a3a}.w1sbx-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px}.w1sbx-map{text-align:left;color:#e8efe4;background:#ffffff10;border:1px solid #ffffff28;border-radius:8px;padding:8px}.zfps{position:fixed;left:12px;bottom:78px;z-index:28;display:none;gap:8px;align-items:flex-end}.zfps.on{display:flex}.zfps-stick{width:108px;height:108px;border-radius:50%;background:#0006;border:1px solid #fff4;touch-action:none}.zfps-fire{width:84px;height:84px;border-radius:50%;background:#e37b22;border:0;color:#1a1008;font:800 14px system-ui}.zfps-btn{font:700 13px system-ui;background:#12160fd0;color:#d7e4c8;border:1px solid #6a8a55;border-radius:8px;padding:6px 8px;min-height:36px}.zcred{margin-top:14px;padding-top:8px;border-top:1px solid #334;line-height:1.45}.zcred p{margin:8px 0}.w1shop{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}.w1shop-card{background:#14181c;border:1px solid #ffffff22;border-radius:10px;padding:8px;color:#e8efe4}.w1thumb{width:100%;height:auto;background:#0e1216;border-radius:8px}.zarm{display:flex;flex-direction:column;gap:8px;margin:0 0 10px}.zarm-view{width:100%;max-width:520px;height:220px;display:block;background:#14181e;border-radius:10px}.zarm-name{font:700 14px/1.2 system-ui;color:#f2f4ef;letter-spacing:.04em}.zarm-ops{display:flex;flex-wrap:wrap;gap:6px}.zarm-op{font:600 12px system-ui;background:#1c232c;color:#e8efe4;border:1px solid #ffffff22;border-radius:8px;padding:6px 8px;min-height:36px}.mk-card.on,.shoprow.on{box-shadow:inset 0 0 0 2px #e37b22}.zbars{display:grid;grid-template-columns:52px 1fr;gap:2px 6px;align-items:center;margin-top:4px;font:600 10px system-ui;color:#c5d0c0}.zbar{height:7px;background:#ffffff18;border-radius:4px;overflow:hidden}.zbar i{display:block;height:100%;background:#e37b22}@media (max-width:420px){.shoplist.cards{display:flex;flex-direction:column}.shoprow{flex-wrap:wrap}.zarm-view{max-width:none;height:190px}}@media (pointer:fine){.zfps-stick,.zfps-fire{display:none}}body:has(.uprev.open) .zfps-btn,body:has(#menu:not(.hidden)) .zfps-btn{display:none!important}';
       document.head.append(st);
     }
     const menus = app.menus;
