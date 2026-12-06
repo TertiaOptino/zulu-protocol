@@ -1,5 +1,5 @@
 /* The Federation's Edge. Scope is /uhf/ only. Never fall back to the parent game. */
-const CACHE = "edge-7a3c91e4";
+const CACHE = "edge-b7e41d90";
 const ASSETS = [
   "./",
   "./index.html",
