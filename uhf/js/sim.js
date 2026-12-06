@@ -194,7 +194,8 @@ export function createSim(opts = {}) {
 
   function hurt(i, amount) {
     if (!alive[i]) return false;
-    hp[i] -= amount;
+    const armour = faction[i] === FACTION.CORE ? 0.62 : faction[i] === FACTION.CONSCRIPT ? 1.12 : 0.84;
+    hp[i] -= amount * armour;
     if (hp[i] <= 0) {
       alive[i] = 0;
       killed[faction[i]]++;

@@ -1,15 +1,34 @@
 import * as THREE from "../vendor/three.module.js";
-import { makeFar, makeMid, makeSoldier, makeVehicle } from "./soldier.js";
-import { makeGlowTexture, makeWindowEmissive, terrainColor } from "./materials.js";
+import { makeMid, makeSoldier, makeVehicle } from "./soldier.js";
+import { makeGlowTexture, makeSoldierSprite, makeWindowEmissive, terrainColor } from "./materials.js";
 import { CITY, DROP, heightAt } from "./world.js";
 import { VEHICLE } from "./sim.js";
 
 const FACTION_NAME = ["core", "conscript", "aots"];
-const FAR_COLOR = [
-  new THREE.Color("#d5e4f0"),
-  new THREE.Color("#d2dc78"),
-  new THREE.Color("#ff6a32"),
-];
+
+function mobileShadowOff() {
+  return matchMedia("(pointer: coarse)").matches || Math.min(innerWidth, innerHeight) < 540;
+}
+
+function makeImpostor(texture, max) {
+  const geo = new THREE.PlaneGeometry(1, 1);
+  geo.translate(0, 0.5, 0);
+  const mat = new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, alphaTest: 0.15 });
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace(
+      "#include <project_vertex>",
+      `vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+       float sx = length(instanceMatrix[0].xyz);
+       float sy = length(instanceMatrix[1].xyz);
+       mvPosition.xy += position.xy * vec2(sx, sy);
+       gl_Position = projectionMatrix * mvPosition;`
+    );
+  };
+  const mesh = new THREE.InstancedMesh(geo, mat, max);
+  mesh.count = 0;
+  mesh.frustumCulled = false;
+  return mesh;
+}
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -72,7 +91,8 @@ export function createBattleView(sim) {
   }
   groundGeo.setAttribute("color", new THREE.BufferAttribute(gcol, 3));
   groundGeo.computeVertexNormals();
-  const ground = new THREE.Mesh(groundGeo, new THREE.MeshLambertMaterial({ vertexColors: true }));
+  const ground = new THREE.Mesh(groundGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0.02 }));
+  ground.receiveShadow = true;
   root.add(ground);
 
   const sky = new THREE.Mesh(
@@ -93,9 +113,19 @@ export function createBattleView(sim) {
 
   const hemi = new THREE.HemisphereLight(0xe4d2c2, 0x4a3b32, 1.15);
   root.add(hemi);
-  const sun = new THREE.DirectionalLight(0xffd0ae, 2.6);
-  sun.position.set(-380, 520, 160);
+  const sun = new THREE.DirectionalLight(0xffc49a, 3.1);
+  sun.position.set(-80, 140, 40);
+  sun.castShadow = !mobileShadowOff();
+  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.camera.near = 8;
+  sun.shadow.camera.far = 280;
+  sun.shadow.camera.left = -70;
+  sun.shadow.camera.right = 70;
+  sun.shadow.camera.top = 70;
+  sun.shadow.camera.bottom = -70;
+  sun.shadow.bias = -0.0004;
   root.add(sun);
+  root.add(sun.target);
   const fill = new THREE.DirectionalLight(0x8ea4c8, 0.35);
   fill.position.set(200, 80, -300);
   root.add(fill);
@@ -180,11 +210,10 @@ export function createBattleView(sim) {
   }
 
   const lambert = () => new THREE.MeshLambertMaterial({ vertexColors: true });
-  const detail = FACTION_NAME.map((k) => new THREE.InstancedMesh(makeSoldier(k), lambert(), 110));
+  const plate = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.58, metalness: 0.42 });
+  const detail = FACTION_NAME.map((k) => new THREE.InstancedMesh(makeSoldier(k), plate, 110));
   const mid = FACTION_NAME.map((k) => new THREE.InstancedMesh(makeMid(k), lambert(), 520));
-  const farGeo = makeFar();
-  const farMat = () => new THREE.MeshLambertMaterial({ color: 0xffffff });
-  const far = FACTION_NAME.map(() => new THREE.InstancedMesh(farGeo, farMat(), sim.n));
+  const far = FACTION_NAME.map((k) => makeImpostor(makeSoldierSprite(k), sim.n));
   for (const list of [detail, mid, far]) {
     for (const mesh of list) {
       mesh.count = 0;
@@ -236,6 +265,17 @@ export function createBattleView(sim) {
   );
   ribbon.frustumCulled = false;
   root.add(ribbon);
+
+  const dustPos = new Float32Array(180 * 3);
+  for (let i = 0; i < 180; i++) {
+    dustPos[i * 3] = (Math.random() - 0.5) * 900;
+    dustPos[i * 3 + 1] = 1 + Math.random() * 18;
+    dustPos[i * 3 + 2] = (Math.random() - 0.5) * 900;
+  }
+  const dustGeo = new THREE.BufferGeometry();
+  dustGeo.setAttribute("position", new THREE.BufferAttribute(dustPos, 3));
+  const dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({ color: 0xc4b4a4, size: 0.35, transparent: true, opacity: 0.35, depthWrite: false }));
+  root.add(dust);
 
   const glowTex = makeGlowTexture();
   const flashes = [];
@@ -321,6 +361,13 @@ export function createBattleView(sim) {
     const cy = camera.position.y - origin.y;
     const cz = camera.position.z - origin.z;
     camera.getWorldDirection(fwd);
+    if (sun.castShadow) {
+      sun.target.position.set(cx, 0, cz);
+      sun.position.set(cx - 70, 130, cz + 36);
+      sun.updateMatrixWorld();
+      sun.target.updateMatrixWorld();
+      sun.shadow.camera.updateProjectionMatrix();
+    }
     const dc = [0, 0, 0];
     const mc = [0, 0, 0];
     const fc = [0, 0, 0];
@@ -337,10 +384,10 @@ export function createBattleView(sim) {
       if (ahead < -6 && dist > 14) continue;
       const alive = sim.alive[i] === 1;
       if (!alive) {
-        if (dist > 200 || fc[fac] >= far[fac].instanceMatrix.count) continue;
+        if (dist > 160 || fc[fac] >= far[fac].instanceMatrix.count) continue;
         const slot = fc[fac]++;
-        write(far[fac], slot, px, py + 0.15, pz, sim.yaw[i], 1.45, 0.16);
-        far[fac].setColorAt(slot, tint.setRGB(0.1, 0.09, 0.08));
+        write(far[fac], slot, px, py + 0.05, pz, sim.yaw[i], 0.85, 0.32);
+        far[fac].setColorAt(slot, tint.setRGB(0.35, 0.32, 0.3));
         continue;
       }
       if (dist < 36 && dc[fac] < detail[fac].instanceMatrix.count) {
@@ -350,10 +397,9 @@ export function createBattleView(sim) {
         write(mid[fac], mc[fac]++, px, py, pz, sim.yaw[i]);
       } else if (fc[fac] < far[fac].instanceMatrix.count) {
         const slot = fc[fac]++;
-        const s = dist > 460 ? 3.6 : dist > 230 ? 2.1 : 1;
-        write(far[fac], slot, px, py, pz, sim.yaw[i], s, s);
-        const k = 0.72 + ((i * 17) % 11) * 0.03;
-        tint.copy(FAR_COLOR[fac]).multiplyScalar(k);
+        write(far[fac], slot, px, py, pz, sim.yaw[i], 0.78, 1.9);
+        const k = 0.86 + ((i * 17) % 11) * 0.012;
+        tint.setRGB(k, k, k);
         far[fac].setColorAt(slot, tint);
       }
     }
@@ -459,6 +505,12 @@ export function createBattleView(sim) {
       s.position.y += dt * 4;
       if (s.userData.life <= 0) s.visible = false;
     }
+    const dustArr = dust.geometry.attributes.position.array;
+    for (let i = 1; i < dustArr.length; i += 3) {
+      dustArr[i] += dt * 0.4;
+      if (dustArr[i] > 22) dustArr[i] = 1;
+    }
+    dust.geometry.attributes.position.needsUpdate = true;
     for (let i = 0; i < fires.length; i++) {
       const s = fires[i];
       const f = 0.85 + Math.sin(time * 5 + i) * 0.15;

@@ -18,7 +18,7 @@ export const SECTORS = Object.freeze([
     name: "Grey Spire",
     x: 150,
     z: 10,
-    brief: "The city itself. Alliance oath-hosts hold the blocks. Core companies are the point of the assault.",
+    brief: "The city itself. The Alliance of the Sun holds the blocks. Core companies are the point of the assault.",
   },
   {
     id: "drop",

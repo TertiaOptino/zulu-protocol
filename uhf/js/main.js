@@ -10,6 +10,7 @@ import { makeViewRifle } from "./soldier.js";
 import { GAME_TITLE } from "./title.js";
 import { BATTLE_ORIGIN, DROP, FACTION, SECTORS, feetAt, heightAt } from "./world.js";
 import { initModules, lodTier, LOD_DISTANCES, updateModules } from "./modules/registry.js";
+import { createPresentation } from "./graphics.js";
 
 const canvas = document.getElementById("c");
 const titleScreen = document.getElementById("title-screen");
@@ -17,6 +18,7 @@ const fadeEl = document.getElementById("fade");
 const q = new URLSearchParams(location.search);
 
 const mobile = Math.min(innerWidth, innerHeight) < 540;
+const presentation = { current: null };
 const renderer = new THREE.WebGLRenderer({
   canvas,
   antialias: !mobile,
@@ -223,11 +225,11 @@ function bandLabel() {
 function objective() {
   if (mode === "bridge" || mode === "holo") return "UHS Resolution. Walk to the table and choose where the army goes in.";
   if (mode === "cinematic") return "Leaving the flag bridge for Voss.";
-  if (mode === "fps" || mode === "dead") return "Core plate on your shoulders. Conscripts are on the causeway. The oath-host holds the blocks.";
+  if (mode === "fps" || mode === "dead") return "Core plate on your shoulders. Conscripts are on the causeway. The Alliance of the Sun holds the blocks.";
   if (zoom > 0.93) return "Voss, in the one galaxy this war covers. Other galaxies are at war, or at peace, on their own.";
-  if (zoom > 0.72) return "The Ash Marches. The front, the supply road, and both hosts.";
+  if (zoom > 0.72) return "The Ash Marches. The front, the supply road, and both armies.";
   if (zoom > 0.4) return "Grey Spire. Armor, guns, and the streets between the lines.";
-  return "Close enough to tell plate from cloth, and the oath-host from either.";
+  return "Close enough to tell plate from cloth, and the Alliance of the Sun from either.";
 }
 
 function setZoom(next) {
@@ -459,7 +461,7 @@ function updateHud(dt) {
   if (uhaBar) uhaBar.style.width = (100 * uha / uhaMax).toFixed(1) + "%";
   if (aotsBar) aotsBar.style.width = (100 * st.aots / sim.counts.aots).toFixed(1) + "%";
   const split = document.getElementById("split");
-  if (split) split.textContent = "Core " + st.core + "  ·  Conscripts " + st.conscript + "  ·  Oath-host " + st.aots;
+  if (split) split.textContent = "Core " + st.core + "  ·  Conscripts " + st.conscript + "  ·  Alliance of the Sun " + st.aots;
   const result = document.getElementById("result");
   if (result) result.textContent = st.result;
   const ammoEl = document.getElementById("ammo");
@@ -671,7 +673,9 @@ function frame(now) {
   updateModules(dt);
   updateHud(dt);
   audio.setHum(mode === "fps" || mode === "dead" ? "fps" : mode === "strategic" ? "battle" : "bridge");
-  renderer.render(scene, camera);
+  if (!presentation.current) presentation.current = createPresentation(renderer, scene, camera);
+  presentation.current.resize(renderer.domElement.width, renderer.domElement.height, !mobile);
+  presentation.current.render();
   requestAnimationFrame(frame);
 }
 

@@ -284,6 +284,82 @@ export function makeWindowEmissive() {
   return t;
 }
 
+/** Side-on soldier used as the distant impostor. Same silhouette as the near mesh, not a stick. */
+export function makeSoldierSprite(kind) {
+  const c = document.createElement("canvas");
+  c.width = 128;
+  c.height = 256;
+  const g = c.getContext("2d");
+  g.clearRect(0, 0, 128, 256);
+  const plate = kind === "core";
+  const aots = kind === "aots";
+  const cloth = plate ? "#3a424c" : aots ? "#2a221c" : "#5c6244";
+  const clothDark = plate ? "#23282e" : aots ? "#16120f" : "#3c412c";
+  const trim = plate ? "#d9c398" : aots ? "#c45b2c" : "#b3a78a";
+  const skin = "#8d6a52";
+  g.fillStyle = clothDark;
+  g.fillRect(46, 168, 14, 70);
+  g.fillRect(68, 168, 14, 70);
+  g.fillStyle = "#1a1c20";
+  g.fillRect(42, 228, 20, 16);
+  g.fillRect(66, 228, 20, 16);
+  g.fillStyle = cloth;
+  g.beginPath();
+  g.moveTo(40, 168);
+  g.lineTo(88, 168);
+  g.lineTo(96, 100);
+  g.lineTo(32, 100);
+  g.closePath();
+  g.fill();
+  g.fillStyle = clothDark;
+  g.fillRect(34, 108, 18, 46);
+  g.fillRect(76, 112, 16, 40);
+  g.fillStyle = plate ? "#46505a" : cloth;
+  g.fillRect(38, 96, 52, 28);
+  if (plate) {
+    g.fillStyle = trim;
+    g.fillRect(58, 104, 4, 16);
+    g.beginPath();
+    g.moveTo(64, 100);
+    g.lineTo(52, 118);
+    g.lineTo(76, 118);
+    g.closePath();
+    g.strokeStyle = trim;
+    g.lineWidth = 2;
+    g.stroke();
+  } else if (aots) {
+    g.strokeStyle = trim;
+    g.lineWidth = 3;
+    g.beginPath();
+    g.arc(64, 112, 8, 0, Math.PI * 2);
+    g.stroke();
+    g.fillRect(62, 78, 4, 18);
+  } else {
+    g.fillStyle = trim;
+    g.fillRect(58, 108, 12, 4);
+  }
+  g.fillStyle = plate || aots ? clothDark : skin;
+  g.beginPath();
+  g.arc(64, 78, plate ? 16 : 14, 0, Math.PI * 2);
+  g.fill();
+  if (!plate && !aots) {
+    g.fillStyle = "#6b6248";
+    g.fillRect(48, 62, 32, 12);
+    g.fillRect(46, 70, 36, 4);
+  }
+  if (plate) {
+    g.fillStyle = "#d5f1ff";
+    g.fillRect(54, 76, 20, 5);
+  }
+  g.fillStyle = "#14171b";
+  g.fillRect(78, 118, 36, 6);
+  g.fillRect(108, 112, 8, 8);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.premultiplyAlpha = false;
+  return tex;
+}
+
 export function terrainColor(x, z, h) {
   const city = Math.hypot(x - CITY.x, z - CITY.z);
   if (city < 240) {
