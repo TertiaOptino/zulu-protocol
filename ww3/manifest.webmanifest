@@ -1,0 +1,10 @@
+{
+  "name": "High Command",
+  "short_name": "High Command",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#102838",
+  "theme_color": "#102838",
+  "icons": [{ "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
