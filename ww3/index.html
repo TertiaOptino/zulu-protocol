@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#102838">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="High Command">
+<title>High Command</title>
+<link rel="icon" href="./favicon.svg" type="image/svg+xml">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="stylesheet" href="./css/game.css">
+<script>
+/* High Command only. Scope is /ww3/. Never unregister the parent game's worker. */
+(function () {
+  if (!("serviceWorker" in navigator) || location.protocol === "file:") return;
+  var path = location.pathname;
+  if (path.indexOf("/ww3/") === -1 && !/\/ww3$/.test(path)) return;
+  navigator.serviceWorker.register("./sw.js", { scope: "./", updateViaCache: "none" }).catch(function () {});
+})();
+</script>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <canvas id="map"></canvas>
+    <header id="top" class="hidden">
+      <div class="brand"><b>High Command</b><small id="nation-label"></small></div>
+      <div class="stats">
+        <span class="pill">Turn <em id="turn">1</em></span>
+        <span class="pill">DEFCON <em id="defcon">5</em></span>
+        <span class="pill">VP <em id="vp">0%</em></span>
+      </div>
+      <button class="iconbtn" id="rewind" type="button" title="Rewind">↩</button>
+      <button class="iconbtn" id="menu" type="button" title="Sandbox">☰</button>
+    </header>
+    <div id="zoom" class="hidden">
+      <button type="button" id="zin" aria-label="Zoom in">+</button>
+      <button type="button" id="zout" aria-label="Zoom out">−</button>
+      <button type="button" id="zhome" aria-label="Show my nation">⌖</button>
+    </div>
+    <div id="toast"></div>
+    <div id="title"><p class="lede" style="padding:24px">Loading the world…</p></div>
+    <div id="sheet" class="hidden"></div>
+  </div>
+  <footer id="dock" class="hidden"></footer>
+  <input id="load" type="file" accept="application/json">
+</div>
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>
