@@ -1,20 +1,10 @@
 /* High Command service worker. Scope is /ww3/ only. It never answers another game. */
-const CACHE = "high-command-v1";
+const CACHE = "high-command-v3";
 const ASSETS = [
-  "./",
-  "./index.html",
-  "./favicon.svg",
-  "./manifest.webmanifest",
-  "./css/game.css",
-  "./js/main.js",
-  "./js/ui.js",
-  "./js/mapview.js",
-  "./js/sim.js",
-  "./js/ai.js",
-  "./js/units.js",
-  "./js/save.js",
-  "./data/sources.js",
-  "./data/world.json",
+  "./", "./index.html", "./favicon.svg", "./manifest.webmanifest", "./css/game.css",
+  "./js/main.js", "./js/ui.js", "./js/world3d.js", "./js/models.js", "./js/proj.js",
+  "./js/sim.js", "./js/ai.js", "./js/units.js", "./js/save.js", "./js/economy.js", "./js/research.js",
+  "./data/sources.js", "./data/world.json", "./vendor/three.module.js",
 ];
 
 function own(pathname) {

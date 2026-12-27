@@ -82,7 +82,11 @@ export function createGame(world, opts = {}) {
   };
   for (const nation of world.nations) state.seen[nation.id] = { ...owners };
   if (!opts.empty) seedArmies(state, world);
-  note(state, "High Command is live. Resources are infinite. Give orders, then end the turn.");
+  state.mode = opts.mode || "sandbox";
+  state.minutes = 6 * 60;
+  state.speed = 1;
+  state.paused = false;
+  note(state, "High Command is live. The clock runs until you pause it.");
   return state;
 }
 
@@ -1038,6 +1042,18 @@ function snapshot(state) {
     events: state.events,
     player: state.player,
     seen: JSON.parse(JSON.stringify(state.seen)),
+    mode: state.mode,
+    minutes: state.minutes,
+    speed: state.speed,
+    paused: state.paused,
+    researchPoints: state.researchPoints ? { ...state.researchPoints } : null,
+    unlocked: state.unlocked ? JSON.parse(JSON.stringify(state.unlocked)) : null,
+    researchQueue: state.researchQueue ? JSON.parse(JSON.stringify(state.researchQueue)) : null,
+    stock: state.stock ? JSON.parse(JSON.stringify(state.stock)) : null,
+    buildings: state.buildings ? JSON.parse(JSON.stringify(state.buildings)) : null,
+    buildQueue: state.buildQueue ? state.buildQueue.map((job) => ({ ...job })) : null,
+    mobilizeQueue: state.mobilizeQueue ? state.mobilizeQueue.map((job) => ({ ...job })) : null,
+    market: state.market ? JSON.parse(JSON.stringify(state.market)) : null,
   };
   state.snapshots.push(copy);
   if (state.snapshots.length > 20) state.snapshots.shift();
@@ -1062,6 +1078,21 @@ function applySnapshot(state, snap) {
   state.events = snap.events || [];
   state.player = snap.player;
   state.seen = JSON.parse(JSON.stringify(snap.seen));
+  state.mode = snap.mode || state.mode;
+  state.minutes = snap.minutes ?? state.minutes;
+  state.speed = snap.speed ?? state.speed;
+  state.paused = snap.paused ?? state.paused;
+  state.researchPoints = snap.researchPoints || state.researchPoints;
+  state.unlocked = snap.unlocked || state.unlocked;
+  state.researchQueue = snap.researchQueue || state.researchQueue;
+  state.stock = snap.stock || state.stock;
+  state.income = snap.income || state.income;
+  state.buildings = snap.buildings || state.buildings;
+  state.buildQueue = snap.buildQueue || state.buildQueue;
+  state.mobilizeQueue = snap.mobilizeQueue || state.mobilizeQueue;
+  state.market = snap.market || state.market;
+  state.news = snap.news || state.news;
+  state.coalitions = snap.coalitions || state.coalitions;
   touch(state);
 }
 
@@ -1140,6 +1171,21 @@ function exportCore(state) {
     player: state.player,
     seen: JSON.parse(JSON.stringify(state.seen)),
     auto: state.auto,
+    mode: state.mode,
+    minutes: state.minutes,
+    speed: state.speed,
+    paused: state.paused,
+    researchPoints: state.researchPoints,
+    unlocked: state.unlocked,
+    researchQueue: state.researchQueue,
+    stock: state.stock,
+    income: state.income,
+    buildings: state.buildings,
+    buildQueue: state.buildQueue,
+    mobilizeQueue: state.mobilizeQueue,
+    market: state.market,
+    news: state.news,
+    coalitions: state.coalitions,
   };
 }
 

@@ -1,15 +1,18 @@
-/** Title, dock, spawn sheet and sandbox tools. */
-import { CATEGORIES, DOCTRINES, UNITS, estimateLabel, profile, unitType, WARHEADS } from "./units.js";
+/** Conflict-style HUD for the 3D sandbox. */
+import { DOCTRINES, UNITS, estimateLabel, profile, unitType } from "./units.js";
+import { RESEARCH, RESEARCH_TABS } from "./research.js";
 import { aiTurn } from "./ai.js";
 import { downloadScenario, listSlots, loadSlot, saveSlot } from "./save.js";
 import {
-  armyCount, canSpawn, createGame, defcon, endTurn, exportState, importState, moveUnits,
-  nationName, nukeAllowed, paint, queueMissile, queueStrike, redo, relation, removeUnits,
-  retreat, rewind, setRelation, spawn, unitsAt, victoryPoints, worldVictory,
+  abortOffer, advanceHours, BUILDINGS, gameClock, gameDay, initPlay, mobilize, postOffer,
+  queueBuilding, queueResearch, RESOURCES, topOffers, unitUnlocked, unlockedLevel,
+} from "./economy.js";
+import {
+  atWar, createGame, defcon, endTurn, exportState, importState, moveUnits, nationName,
+  paint, queueMissile, queueStrike, relation, retreat, setRelation, spawn, unitsAt,
+  victoryPoints, worldVictory, rewind,
 } from "./sim.js";
-
-const PERSONALITIES = ["aggressive", "defensive", "cautious", "opportunistic", "isolationist"];
-const DIFFICULTIES = ["easy", "normal", "hard", "ruthless"];
+import { nationColor } from "./world3d.js";
 
 export function mount(root, world, view) {
   const ui = new UI(root, world, view);
@@ -23,35 +26,76 @@ class UI {
     this.world = world;
     this.view = view;
     this.state = null;
-    this.playerPick = null;
+    this.pick = null;
     this.doctrine = "western";
-    this.movement = "instant";
-    this.mode = "select";
-    this.spawnType = "mot-inf";
-    this.spawnLevel = 1;
-    this.warhead = "conventional";
-    this.selected = new Set();
+    this.mode = "sandbox";
     this.province = null;
-    this.timer = 0;
-    this.sheet = null;
+    this.selected = new Set();
+    this.order = "select";
+    this.panel = null;
+    this.last = performance.now();
+    this.hourAcc = 0;
+    this.researchTab = "infantry";
+    this.marketTab = "top";
   }
 
   bind() {
     this.preview();
     this.renderTitle();
-    this.root.querySelector("#rewind").onclick = () => this.doRewind();
-    this.root.querySelector("#menu").onclick = () => this.openTools();
-    this.root.querySelector("#zin").onclick = () => this.view.zoomBy(1.25);
-    this.root.querySelector("#zout").onclick = () => this.view.zoomBy(0.8);
-    this.root.querySelector("#zhome").onclick = () => this.state && this.view.focusNation(this.state.player, this.state);
-    this.root.querySelector("#load").onchange = (event) => this.readFile(event);
     this.view.onSelect = (id) => this.tap(id);
-    addEventListener("keydown", (event) => {
-      if (event.key === "Escape") this.closeSheet();
-      if (event.key === "e" && this.state && event.target.tagName !== "INPUT" && event.target.tagName !== "TEXTAREA") this.finishTurn();
-      if (event.key === "z" && (event.metaKey || event.ctrlKey) && this.state) { event.preventDefault(); this.doRewind(); }
-    });
+    this.view.onFrame = () => this.frame();
+    this.root.querySelector("#load").onchange = (e) => this.readFile(e);
     addEventListener("resize", () => this.view.resize());
+  }
+
+  renderTitle() {
+    const title = this.root.querySelector("#title");
+    const nations = this.world.nations;
+    title.innerHTML = `<div class="mast"><p class="kicker">World War 3</p><h1>High Command</h1>
+      <p class="lede">A real-time world war on a tall Mercator map. Sandbox keeps infinite resources, instant building and the full roster. Conflict rules add research points, mobilization and the market.</p></div>
+      <div class="choices" id="modes"></div>
+      <input id="find" placeholder="Search nations" aria-label="Search nations">
+      <div class="nationgrid" id="nations"></div>
+      <div class="choices" id="doctrines"></div>
+      <button id="start" type="button" disabled>Choose a nation</button>`;
+    const modes = title.querySelector("#modes");
+    for (const [id, name, text] of [["sandbox", "Sandbox", "Infinite resources, instant build, full roster."], ["conflict", "Conflict rules", "Research points, buildings, mobilization and trade."]]) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "choice" + (this.mode === id ? " on" : "");
+      b.innerHTML = `<b>${name}</b><small>${text}</small>`;
+      b.onclick = () => { this.mode = id; this.renderTitle(); };
+      modes.append(b);
+    }
+    const grid = title.querySelector("#nations");
+    for (const nation of nations) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "nation" + (this.pick === nation.id ? " on" : "");
+      b.dataset.iso = nation.id;
+      b.innerHTML = `<b>${nation.name}</b><small>${nation.capitalName}</small>`;
+      b.onclick = () => { this.pick = nation.id; this.renderTitle(); };
+      grid.append(b);
+    }
+    const docs = title.querySelector("#doctrines");
+    for (const [id, info] of Object.entries(DOCTRINES)) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "choice" + (this.doctrine === id ? " on" : "");
+      b.innerHTML = `<b>${info.name}</b><small>${info.text}</small>`;
+      b.onclick = () => { this.doctrine = id; this.renderTitle(); };
+      docs.append(b);
+    }
+    title.querySelector("#find").oninput = (e) => {
+      const q = e.target.value.trim().toLowerCase();
+      for (const b of grid.children) b.classList.toggle("hidden", q && !b.textContent.toLowerCase().includes(q));
+    };
+    const start = title.querySelector("#start");
+    if (this.pick) {
+      start.disabled = false;
+      start.textContent = "Take command of " + nationName(this.world, this.pick);
+    }
+    start.onclick = () => this.start();
   }
 
   preview() {
@@ -59,543 +103,403 @@ class UI {
     for (const province of this.world.provinces) owners[province.id] = province.sea ? "" : province.iso;
     const fake = { owners, rev: 1, player: "", rules: { fog: false }, units: [], nations: {}, fallout: {}, relations: {} };
     this.view.sync(fake);
-    const big = this.world.nations.find((nation) => nation.id === "FRA") || this.world.nations[0];
-    this.view.focusNation(big.id, fake);
-    this.view.cam.z = Math.max(this.view.cam.z, 700);
-  }
-
-  renderTitle() {
-    const title = this.root.querySelector("#title");
-    const by = new Map();
-    for (const nation of this.world.nations) {
-      const key = nation.continent || "World";
-      if (!by.has(key)) by.set(key, []);
-      by.get(key).push(nation);
-    }
-    title.innerHTML = `
-      <div class="mast">
-        <p class="kicker">World War 3 sandbox</p>
-        <h1>High Command</h1>
-        <p class="lede">Command any nation on a real-world map. Resources are infinite, production is instant, and the full modern roster is unlocked. Position, supply and air cover decide the fight. End Turn plays one combat round.</p>
-      </div>
-      <input id="find" placeholder="Search nations" aria-label="Search nations">
-      <div id="nations"></div>
-      <div class="block"><h3>Doctrine bonus</h3><div class="choices" id="doctrines"></div></div>
-      <div class="block"><h3>Movement</h3><div class="choices" id="moves"></div></div>
-      <button id="start" type="button" disabled>Choose a nation</button>`;
-    const list = title.querySelector("#nations");
-    for (const [continent, nations] of by) {
-      const head = document.createElement("div");
-      head.className = "continent";
-      head.textContent = continent;
-      const grid = document.createElement("div");
-      grid.className = "nationgrid";
-      for (const nation of nations) {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "nation";
-        button.dataset.iso = nation.id;
-        button.innerHTML = `<b>${nation.name}</b><small>${nation.capitalName}</small>`;
-        button.onclick = () => this.pickNation(nation.id);
-        grid.append(button);
-      }
-      list.append(head, grid);
-    }
-    const doctrines = title.querySelector("#doctrines");
-    for (const [id, info] of Object.entries(DOCTRINES)) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "choice" + (id === this.doctrine ? " on" : "");
-      button.dataset.doctrine = id;
-      button.innerHTML = `<b>${info.name}</b><small>${info.text}</small>`;
-      button.onclick = () => { this.doctrine = id; this.renderTitle(); this.keepSearch(); };
-      doctrines.append(button);
-    }
-    const moves = title.querySelector("#moves");
-    for (const [id, label, detail] of [["instant", "Instant", "Arrive immediately. Default."], ["fast", "Fast", "Same orders, short animation."], ["classic", "Classic", "March a few provinces each turn."]]) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "choice" + (id === this.movement ? " on" : "");
-      button.innerHTML = `<b>${label}</b><small>${detail}</small>`;
-      button.onclick = () => { this.movement = id; this.renderTitle(); };
-      moves.append(button);
-    }
-    title.querySelector("#find").oninput = (event) => this.filterNations(event.target.value);
-    title.querySelector("#start").onclick = () => this.start();
-    if (this.playerPick) this.pickNation(this.playerPick);
-  }
-
-  keepSearch() {
-    /* renderTitle rebuilds the field; selection is restored by pickNation */
-  }
-
-  filterNations(query) {
-    const q = query.trim().toLowerCase();
-    for (const button of this.root.querySelectorAll(".nation")) {
-      const name = button.textContent.toLowerCase();
-      button.classList.toggle("hidden", q && !name.includes(q) && !button.dataset.iso.toLowerCase().includes(q));
-    }
-  }
-
-  pickNation(iso) {
-    this.playerPick = iso;
-    for (const button of this.root.querySelectorAll(".nation")) button.classList.toggle("on", button.dataset.iso === iso);
-    const start = this.root.querySelector("#start");
-    const nation = this.world.nations.find((item) => item.id === iso);
-    start.disabled = false;
-    start.textContent = `Take command of ${nation.name}`;
-    this.doctrine = this.doctrine || nation.doctrine;
+    this.view.dist = 980;
+    this.view.target.set(520, 0, 340);
   }
 
   start() {
-    if (!this.playerPick) return;
-    this.state = createGame(this.world, { player: this.playerPick, doctrine: this.doctrine, movement: this.movement });
-    this.province = this.world.nations.find((nation) => nation.id === this.playerPick).capital;
+    if (!this.pick) return;
+    this.state = createGame(this.world, { player: this.pick, doctrine: this.doctrine, movement: this.mode === "sandbox" ? "instant" : "classic", mode: this.mode });
+    initPlay(this.state, this.world, this.mode);
+    this.province = this.world.nations.find((n) => n.id === this.pick).capital;
     this.view.selected = this.province;
     this.root.querySelector("#title").classList.add("hidden");
-    this.root.querySelector("#top").classList.remove("hidden");
-    this.root.querySelector("#zoom").classList.remove("hidden");
-    this.root.querySelector("#dock").classList.remove("hidden");
-    this.view.focusNation(this.playerPick, this.state);
+    this.root.querySelector("#hud").classList.remove("hidden");
     this.view.resize();
+    this.view.texRev = -1;
+    this.view.focusNation(this.pick, this.state);
     this.refresh();
-    this.toast("Orders are instant. End Turn resolves combat.", "good");
+    this.toast(this.mode === "sandbox" ? "Sandbox is live. The clock runs until you pause." : "Conflict rules are live. Research units, then mobilize.");
+  }
+
+  frame() {
+    const now = performance.now();
+    const dt = Math.min(0.1, (now - this.last) / 1000);
+    this.last = now;
+    if (this.state && !this.state.paused) {
+      const hours = dt * (this.state.speed || 1) / 20;
+      this.state.minutes += hours * 60;
+      this.hourAcc += hours;
+      if (this.hourAcc >= 1) {
+        const steps = Math.min(3, Math.floor(this.hourAcc));
+        this.hourAcc -= steps;
+        for (let i = 0; i < steps; i++) {
+          advanceHours(this.state, this.world, 1);
+          endTurn(this.state, this.world, aiTurn);
+        }
+        this.view.texRev = -1;
+        this.refresh();
+      } else if (Math.floor(now / 500) !== this.clockTick) {
+        this.clockTick = Math.floor(now / 500);
+        this.paintClock();
+      }
+    }
+    this.placeLabels();
+  }
+
+  paintClock() {
+    const day = this.root.querySelector("#day");
+    if (day && this.state) day.textContent = `DAY ${gameDay(this.state)}  ${gameClock(this.state)}`;
   }
 
   refresh() {
-    const state = this.state;
-    if (!state) return;
-    this.root.querySelector("#turn").textContent = String(state.turn);
-    this.root.querySelector("#defcon").textContent = String(defcon(state.escalation));
-    const vp = victoryPoints(state, this.world, state.player);
-    const all = worldVictory(this.world) || 1;
-    this.root.querySelector("#vp").textContent = Math.round(100 * vp / all) + "%";
-    this.root.querySelector("#nation-label").textContent = nationName(this.world, state.player);
-    this.view.sync(state);
-    this.renderDock();
+    if (!this.state) return;
+    this.view.selected = this.province;
+    this.view.sync(this.state);
+    this.renderHud();
+    this.placeLabels();
   }
 
-  renderDock() {
-    const state = this.state;
-    const province = this.world.provinces[this.province];
-    const dock = this.root.querySelector("#dock");
-    const owner = province && !province.sea ? nationName(this.world, state.owners[province.id]) : "International waters";
+  placeLabels() {
+    const host = this.root.querySelector("#labels");
+    if (!this.state || !this.view.labels) return;
     const bits = [];
-    if (province) {
-      bits.push(province.t, province.cityName || "", province.cap ? "capital" : "", province.port ? "port" : "");
-      if (state.fallout[province.id]) bits.push("fallout");
+    for (const label of this.view.labels) {
+      const [x, y, ok] = this.view.screenOf(label.lon, label.lat);
+      if (!ok || x < -40 || y < -20 || x > this.view.cssW + 40 || y > this.view.cssH + 20) continue;
+      bits.push(`<div class="lbl ${label.kind}" style="left:${x}px;top:${y}px">${label.text}</div>`);
     }
+    host.innerHTML = bits.join("");
+  }
+
+  renderHud() {
+    const state = this.state;
+    const hud = this.root.querySelector("#hud");
+    const nation = nationName(this.world, state.player);
+    const vp = victoryPoints(state, this.world, state.player);
+    const need = Math.round(worldVictory(this.world) * 0.4);
+    const stock = state.stock[state.player];
+    const income = state.income[state.player] || {};
+    const province = this.world.provinces[this.province];
+    hud.innerHTML = `
+      <div class="panel profile">
+        <div class="who"><i class="flag" style="background:${nationColor(state.player)}"></i>
+          <div><b>${nation.toUpperCase()}</b><small id="day">DAY ${gameDay(state)} ${gameClock(state)}</small></div></div>
+        <div class="vpbar"><i style="width:${Math.min(100, 100 * vp / Math.max(1, need))}%"></i></div>
+        <small>${vp} / ${need} VP · DEFCON ${defcon(state.escalation)} · ${state.mode}</small>
+        <div class="iconrow">
+          <button data-panel="news" type="button">News</button>
+          <button data-panel="research" type="button">Research</button>
+          <button data-panel="diplo" type="button">Diplomacy</button>
+          <button data-panel="coalition" type="button">Coalition</button>
+          <button data-panel="events" type="button">Events</button>
+        </div>
+      </div>
+      <div class="panel resources" id="resbar"></div>
+      <button class="panel market-handle" id="marketbtn" type="button">Show market</button>
+      <button class="advisor" id="advisor" type="button" title="Advisor"><span>ADV</span></button>
+      <div class="lefttabs">
+        <button data-panel="intel" type="button">Intel</button>
+        <button data-panel="chat" type="button">Chat</button>
+      </div>
+      <div class="side">
+        <button id="pause" type="button">${state.paused ? "Play" : "Pause"}</button>
+        <div class="speedbox" role="group" aria-label="Game speed">
+          <span>Speed</span>
+          <button data-speed="1" type="button" class="${state.speed === 1 ? "on" : ""}">1x</button>
+          <button data-speed="2" type="button" class="${state.speed === 2 ? "on" : ""}">2x</button>
+          <button data-speed="4" type="button" class="${state.speed === 4 ? "on" : ""}">4x</button>
+        </div>
+        <button data-panel="cities" type="button">Cities</button>
+        <button data-panel="save" type="button">Save</button>
+      </div>
+      <div class="zoom">
+        <button id="zin" type="button">+</button>
+        <button id="zout" type="button">−</button>
+        <button id="zhome" type="button">⌖</button>
+        <button data-overlay="terrain" type="button">Terrain</button>
+        <button data-overlay="political" type="button">Political</button>
+      </div>
+      <div class="panel armybar" id="armybar"></div>`;
+    const bar = hud.querySelector("#resbar");
+    for (const key of RESOURCES) {
+      const cell = document.createElement("div");
+      cell.className = "res";
+      const delta = Math.round(income[key] || 0);
+      cell.innerHTML = `<small>${key}</small><b>${Math.round(stock[key] || 0)}</b><small>${delta >= 0 ? "▲" : "▼"} ${delta}/d</small>`;
+      bar.append(cell);
+    }
+    this.renderArmy(hud.querySelector("#armybar"), province);
+    for (const b of hud.querySelectorAll("[data-panel]")) b.onclick = () => this.open(b.dataset.panel);
+    hud.querySelector("#marketbtn").onclick = () => this.open("market");
+    hud.querySelector("#advisor").onclick = () => this.toast("Advisor: hold cities, keep supply, and do not stack past the penalty.");
+    hud.querySelector("#pause").onclick = () => { state.paused = !state.paused; this.refresh(); };
+    for (const b of hud.querySelectorAll("[data-speed]")) b.onclick = () => {
+      state.speed = Number(b.dataset.speed);
+      state.paused = false;
+      this.refresh();
+      this.toast(`Speed ${state.speed}x`);
+    };
+    hud.querySelector("#zin").onclick = () => this.view.zoomBy(0.82);
+    hud.querySelector("#zout").onclick = () => this.view.zoomBy(1.18);
+    hud.querySelector("#zhome").onclick = () => this.view.focusNation(state.player, state);
+    for (const b of hud.querySelectorAll("[data-overlay]")) b.onclick = () => this.view.setOverlay(b.dataset.overlay);
+  }
+
+  renderArmy(host, province) {
+    const state = this.state;
     const stack = province ? unitsAt(state, province.id) : [];
-    dock.innerHTML = `
-      <div class="provline"><b>${province ? province.name : "Open sea"}</b><span>${owner}<br>${bits.filter(Boolean).join(" · ")}</span></div>
-      <div id="chips"></div>
-      <div class="actions">
-        <button type="button" data-mode="spawn">Spawn</button>
-        <button type="button" data-mode="move">Move</button>
-        <button type="button" data-mode="strike">Strike</button>
-        <button type="button" data-mode="missile">Missile</button>
+    const owner = province && !province.sea ? nationName(this.world, state.owners[province.id]) : "Sea";
+    host.innerHTML = `<div class="cmds">
+        <button data-order="move" type="button">Move</button>
+        <button data-order="attack" type="button">Attack</button>
+        <button data-order="assault" type="button">Air Assault</button>
+        <button data-order="fire" type="button">Fire Control</button>
+        <button id="split" type="button">Split</button>
+        <button data-order="spawn" type="button">Mobilize</button>
+        <button id="retreat" type="button">Retreat</button>
       </div>
-      <div class="actions">
-        <button type="button" id="retreat">Retreat</button>
-        <button type="button" id="delete">Delete</button>
-        <button type="button" data-mode="paint">Paint</button>
-        <button type="button" id="logbtn">Log</button>
-      </div>
-      <button id="end" type="button">End Turn</button>`;
-    const chips = dock.querySelector("#chips");
-    if (!stack.length) chips.innerHTML = `<span class="logline">No units here.</span>`;
+      <div><b>${province ? province.name : "No province"}</b> · ${owner} · ${province ? province.t : ""} ${province?.cityName ? "· " + province.cityName : ""}</div>
+      <div class="chips" id="chips"></div>`;
+    const chips = host.querySelector("#chips");
     for (const unit of stack) {
       const type = unitType(unit.type);
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "chip" + (this.selected.has(unit.id) ? " on" : "");
-      button.innerHTML = `<b>${type.name}</b><small>${nationName(this.world, unit.owner)} · L${unit.level} · ${Math.ceil(unit.hp)} hp</small>`;
-      button.onclick = () => {
-        if (this.selected.has(unit.id)) this.selected.delete(unit.id);
-        else this.selected.add(unit.id);
-        this.renderDock();
-      };
-      chips.append(button);
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "chip" + (this.selected.has(unit.id) ? " on" : "");
+      b.innerHTML = `<b>${type.name}</b><small>${nationName(this.world, unit.owner)} · L${unit.level} · ${Math.ceil(unit.hp)} hp</small>`;
+      b.onclick = () => { if (this.selected.has(unit.id)) this.selected.delete(unit.id); else this.selected.add(unit.id); this.refresh(); };
+      chips.append(b);
     }
-    for (const button of dock.querySelectorAll("[data-mode]")) {
-      button.classList.toggle("on", this.mode === button.dataset.mode);
-      button.onclick = () => this.setMode(button.dataset.mode);
-    }
-    dock.querySelector("#end").onclick = () => this.finishTurn();
-    dock.querySelector("#retreat").onclick = () => {
-      const n = retreat(state, this.world, [...this.selected]);
-      if (!n) this.toast("No friendly province to retreat to.", "bad");
-      this.refresh();
-    };
-    dock.querySelector("#delete").onclick = () => {
-      if (!this.selected.size) return this.toast("Select units to delete.");
-      removeUnits(state, [...this.selected]);
-      this.selected.clear();
-      this.refresh();
-    };
-    dock.querySelector("#logbtn").onclick = () => this.openLog();
+    for (const b of host.querySelectorAll("[data-order]")) b.onclick = () => this.setOrder(b.dataset.order);
+    host.querySelector("#split").onclick = () => this.split();
+    host.querySelector("#retreat").onclick = () => { retreat(state, this.world, [...this.selected]); this.refresh(); };
   }
 
-  setMode(mode) {
-    if (this.mode === mode && mode !== "select") {
-      this.mode = "select";
-      this.renderDock();
-      return;
-    }
-    this.mode = mode;
-    if (mode === "spawn") this.openSpawn();
-    else if (mode === "missile") this.openMissile();
-    else if (mode === "paint") this.openPaint();
-    else {
-      this.closeSheet();
-      this.toast(mode === "move" ? "Tap a destination." : mode === "strike" ? "Tap a province to strike." : "");
-      this.renderDock();
-    }
+  setOrder(order) {
+    this.order = order;
+    if (order === "spawn") this.open("mobilize");
+    else this.toast(order === "move" ? "Tap a destination." : order === "attack" ? "Tap the province to attack." : order === "assault" ? "Tap a province for air assault." : "Tap a target for fire control.");
   }
 
   tap(id) {
     if (!this.state) return;
     const state = this.state;
-    if (this.mode === "spawn") {
-      const why = canSpawn(state, this.world, this.spawnType, state.player, id);
-      if (why) { this.toast(why, "bad"); return; }
-      const unit = spawn(state, this.world, { type: this.spawnType, owner: state.player, province: id, level: this.spawnLevel });
-      if (unit?.error) { this.toast(unit.error, "bad"); return; }
+    if (this.order === "move" || this.order === "attack" || this.order === "assault") {
+      const ids = [...this.selected].filter((uid) => {
+        const unit = state.units.find((u) => u.id === uid);
+        if (!unit) return false;
+        if (this.order === "assault") return !!unitType(unit.type).airAssault || unitType(unit.type).domain === "heli";
+        return true;
+      });
+      const result = moveUnits(state, this.world, ids, id);
+      if (!result.moved.length) this.toast("No route.", "bad");
+      this.order = "select";
       this.province = id;
-      this.view.selected = id;
-      this.selected = new Set([unit.id]);
-      this.view.flash(id, unitType(this.spawnType).name);
       this.refresh();
       return;
     }
-    if (this.mode === "move") {
-      if (!this.selected.size) return this.toast("Select units first.", "bad");
-      const result = moveUnits(state, this.world, [...this.selected], id);
-      if (!result.moved.length) return this.toast("No route for those units.", "bad");
-      this.view.animateMoves(result.moved);
-      this.province = result.moved[0].to;
-      this.view.selected = this.province;
-      this.mode = "select";
+    if (this.order === "fire") {
+      const ids = [...this.selected];
+      const struck = queueStrike(state, this.world, ids, id);
+      if (!struck) {
+        const launcher = ids.map((uid) => state.units.find((u) => u.id === uid)).find((u) => u && unitType(u.type).missile);
+        if (launcher) {
+          const why = queueMissile(state, this.world, launcher.id, id, "conventional");
+          if (why) this.toast(why, "bad");
+        } else this.toast("Nothing in range to fire.", "bad");
+      }
+      this.view.burst(id, "strike");
+      this.order = "select";
       this.refresh();
       return;
     }
-    if (this.mode === "strike") {
-      const n = queueStrike(state, this.world, [...this.selected], id);
-      if (!n) return this.toast("No aircraft in range.", "bad");
-      this.view.flash(id, "Strike queued");
-      this.mode = "select";
-      this.refresh();
-      return;
-    }
-    if (this.mode === "missile") {
-      const launcher = [...this.selected][0];
-      if (launcher == null) return this.toast("Select a launcher.", "bad");
-      const why = queueMissile(state, this.world, launcher, id, this.warhead);
-      if (why) return this.toast(why, "bad");
-      this.view.flash(id, this.warhead);
-      this.mode = "select";
-      this.refresh();
-      return;
-    }
-    if (this.mode === "paint") {
+    if (this.order === "paint") {
       paint(state, this.world, id, state.player);
-      this.view.flash(id, "Painted");
-      this.province = id;
-      this.view.selected = id;
       this.refresh();
       return;
     }
     this.province = id;
     this.view.selected = id;
-    this.selected = new Set(unitsAt(state, id).filter((unit) => unit.owner === state.player).map((unit) => unit.id));
+    this.selected = new Set(unitsAt(state, id).filter((u) => u.owner === state.player).map((u) => u.id));
     this.refresh();
   }
 
-  openSpawn() {
-    const sheet = this.root.querySelector("#sheet");
-    sheet.classList.remove("hidden");
-    sheet.innerHTML = `<div class="sheethead"><h2>Spawn</h2><button class="iconbtn" id="closesh" type="button">×</button></div>
-      <div class="block"><h3>Level</h3><div class="seg" id="levels"></div></div>
-      <div class="block"><h3>Category</h3><div class="seg" id="cats"></div></div>
-      <div class="block" id="unitlist"></div>
-      <p class="logline block">Tap the map to field the selected unit. Spawn anywhere is ${this.state.rules.spawnAnywhere ? "on" : "off"}.</p>`;
-    sheet.querySelector("#closesh").onclick = () => { this.closeSheet(); this.renderDock(); };
-    const levels = sheet.querySelector("#levels");
-    for (let level = 1; level <= 7; level++) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = String(level);
-      button.className = level === this.spawnLevel ? "on" : "";
-      button.onclick = () => { this.spawnLevel = level; this.openSpawn(); };
-      levels.append(button);
-    }
-    const cats = sheet.querySelector("#cats");
-    let category = unitType(this.spawnType).category;
-    for (const name of CATEGORIES) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = name;
-      button.className = name === category ? "on" : "";
-      button.onclick = () => {
-        category = name;
-        const first = UNITS.find((unit) => unit.category === name);
-        this.spawnType = first.id;
-        this.openSpawn();
-      };
-      cats.append(button);
-    }
-    const list = sheet.querySelector("#unitlist");
-    for (const unit of UNITS.filter((item) => item.category === category)) {
-      const prof = profile(unit.id, this.spawnLevel, this.state.nations[this.state.player].doctrine, this.state.rules.doctrines);
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "unitrow" + (unit.id === this.spawnType ? " on" : "");
-      const badge = unit.estimate === "table" ? "wiki" : unit.estimate === "partial" ? "mix" : "est";
-      button.innerHTML = `<b>${unit.name}</b><span class="badge ${badge}">${estimateLabel(unit)}</span><br><small>${unit.blurb}</small><br><small>HP ${prof.hp} · soft ${prof.ratings.soft[0]}/${prof.ratings.soft[1]} · hard ${prof.ratings.hard[0]}/${prof.ratings.hard[1]} · range ${prof.rangeHops}</small>`;
-      button.onclick = () => { this.spawnType = unit.id; this.openSpawn(); this.toast("Tap a province to spawn."); };
-      list.append(button);
-    }
+  split() {
+    const ids = [...this.selected];
+    if (ids.length < 2) return this.toast("Select at least two units to split.");
+    this.selected = new Set(ids.slice(0, Math.ceil(ids.length / 2)));
+    this.toast("Split the stack. The first half stays selected.");
+    this.refresh();
   }
 
-  openMissile() {
-    const sheet = this.root.querySelector("#sheet");
-    sheet.classList.remove("hidden");
-    const locked = !nukeAllowed(this.state);
-    sheet.innerHTML = `<div class="sheethead"><h2>Warhead</h2><button class="iconbtn" id="closesh" type="button">×</button></div>
-      <div class="block"><p class="logline">DEFCON ${defcon(this.state.escalation)}. ${locked ? "Nuclear release is locked until DEFCON 2." : "Nuclear release is authorised."} Cruise missiles track a province. Ballistic missiles and ICBMs hit the centre.</p><div class="seg" id="heads"></div></div>`;
-    sheet.querySelector("#closesh").onclick = () => { this.closeSheet(); this.renderDock(); };
-    const heads = sheet.querySelector("#heads");
-    for (const [id, info] of Object.entries(WARHEADS)) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = id === this.warhead ? "on" : "";
-      button.innerHTML = `<b>${info.name}</b>`;
-      button.onclick = () => { this.warhead = id; this.openMissile(); this.toast("Tap a target province."); };
-      heads.append(button);
-    }
+  open(name) {
+    this.panel = name;
+    const modal = this.root.querySelector("#modal");
+    modal.classList.remove("hidden");
+    if (name === "research") return this.renderResearch(modal);
+    if (name === "market") return this.renderMarket(modal);
+    if (name === "cities") return this.renderCities(modal);
+    if (name === "mobilize") return this.renderMobilize(modal);
+    if (name === "diplo") return this.renderDiplo(modal);
+    if (name === "news") return this.renderNews(modal);
+    if (name === "events") return this.renderEvents(modal);
+    if (name === "coalition") return this.renderCoalition(modal);
+    if (name === "intel") return this.simple(modal, "Intel", "Agents can be posted to a province. Missions are listed in Events when a stack is revealed. Full sabotage missions are not in this build.");
+    if (name === "chat") return this.simple(modal, "Chat", "Local command channel. Messages stay on this device.");
+    if (name === "save") return this.renderSave(modal);
   }
 
-  openPaint() {
-    this.toast("Tap provinces to claim them for you.");
-    this.renderDock();
+  shell(modal, title, body) {
+    modal.innerHTML = `<div class="panel sheet"><div class="sheethead"><h2>${title}</h2><button type="button" id="closem">Close</button></div>${body}</div>`;
+    modal.querySelector("#closem").onclick = () => modal.classList.add("hidden");
   }
 
-  openLog() {
-    const sheet = this.root.querySelector("#sheet");
-    sheet.classList.remove("hidden");
-    sheet.classList.add("tall");
-    const lines = this.state.log.slice(0, 24).map((line) => `<p class="logline">${line.turn ? "T" + line.turn + " · " : ""}${line.text}</p>`).join("");
-    sheet.innerHTML = `<div class="sheethead"><h2>Battle log</h2><button class="iconbtn" id="closesh" type="button">×</button></div><div class="block">${lines || "<p>No events yet.</p>"}</div>`;
-    sheet.querySelector("#closesh").onclick = () => this.closeSheet();
-  }
+  simple(modal, title, text) { this.shell(modal, title, `<p class="lede">${text}</p>`); }
 
-  openTools() {
-    if (!this.state) return;
+  renderResearch(modal) {
     const state = this.state;
-    const sheet = this.root.querySelector("#sheet");
-    sheet.classList.remove("hidden");
-    sheet.classList.add("tall");
-    const rules = state.rules;
-    sheet.innerHTML = `
-      <div class="sheethead"><h2>Sandbox</h2><button class="iconbtn" id="closesh" type="button">×</button></div>
-      <div class="block"><h3>Time</h3>
-        <div class="seg" id="autos"></div>
-        <div class="seg" style="margin-top:8px">
-          <button type="button" id="step">Step one turn</button>
-          <button type="button" id="rw">Rewind</button>
-          <button type="button" id="ff">Redo</button>
-        </div>
-      </div>
-      <div class="block"><h3>Movement</h3><div class="seg" id="movseg"></div></div>
-      <div class="block"><h3>Map overlay</h3><div class="seg" id="over"></div></div>
-      <div class="block" id="toggles"></div>
-      <div class="block"><h3>This nation</h3>
-        <div class="seg">
-          <select class="field" id="who"></select>
-        </div>
-        <div class="seg">
-          <select class="field" id="pers"></select>
-          <select class="field" id="diff"></select>
-          <button type="button" id="switch">Command</button>
-        </div>
-      </div>
-      <div class="block"><h3>Diplomacy</h3><input class="field" id="dipfind" placeholder="Find a nation"><div id="diplist"></div></div>
-      <div class="block"><h3>Objective</h3>
-        <p class="logline">When a province falls, add victory points. Optional.</p>
-        <input class="field" id="objname" placeholder="Province name">
-        <input class="field" id="objpts" type="number" value="10">
-        <button class="wide" id="objadd" type="button">Add objective</button>
-      </div>
-      <div class="block"><h3>Briefing</h3><textarea class="field" id="brief" rows="3"></textarea></div>
-      <div class="block"><h3>Save</h3>
-        <input class="field" id="slotname" placeholder="Slot name" value="sandbox">
-        <div class="seg">
-          <button type="button" id="save">Save</button>
-          <button type="button" id="slots">Load slot</button>
-          <button type="button" id="export">Export</button>
-          <button type="button" id="import">Import</button>
-        </div>
-        <div id="slotlist"></div>
-      </div>`;
-    sheet.querySelector("#closesh").onclick = () => this.closeSheet();
-    const autos = sheet.querySelector("#autos");
-    for (const [id, label] of [["paused", "Pause"], ["slow", "Slow"], ["normal", "Normal"], ["fast", "Fast"]]) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = label;
-      button.className = state.auto === id ? "on" : "";
-      button.onclick = () => { state.auto = id; this.schedule(); this.openTools(); };
-      autos.append(button);
-    }
-    sheet.querySelector("#step").onclick = () => this.finishTurn();
-    sheet.querySelector("#rw").onclick = () => this.doRewind();
-    sheet.querySelector("#ff").onclick = () => { if (redo(state)) { this.toast("Forward."); this.refresh(); } };
-    const movseg = sheet.querySelector("#movseg");
-    for (const id of ["instant", "fast", "classic"]) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = id[0].toUpperCase() + id.slice(1);
-      button.className = state.movement === id ? "on" : "";
-      button.onclick = () => { state.movement = id; this.openTools(); };
-      movseg.append(button);
-    }
-    const over = sheet.querySelector("#over");
-    for (const [id, label] of [["none", "Clean"], ["supply", "Supply"], ["air", "Air cover"]]) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = label;
-      button.className = this.view.overlay === id ? "on" : "";
-      button.onclick = () => { this.view.overlay = id; this.view.fogKey = ""; this.refresh(); this.openTools(); };
-      over.append(button);
-    }
-    const toggles = sheet.querySelector("#toggles");
-    const rows = [
-      ["fog", "Fog of war"],
-      ["spawnAnywhere", "Spawn anywhere"],
-      ["stacking", "Stacking penalty"],
-      ["nukesFree", "Nukes free of DEFCON"],
-      ["fallout", "Nuclear fallout blocks provinces"],
-      ["doctrines", "Doctrine bonuses"],
-    ];
-    for (const [key, label] of rows) {
-      const row = document.createElement("label");
-      row.className = "toggle";
-      row.innerHTML = `<span>${label}</span><input type="checkbox" ${rules[key] ? "checked" : ""}>`;
-      row.querySelector("input").onchange = (event) => { rules[key] = event.target.checked; state.rev++; this.refresh(); };
-      toggles.append(row);
-    }
-    const capRow = document.createElement("label");
-    capRow.className = "toggle";
-    capRow.innerHTML = `<span>Army cap (0 is off)</span><input class="field" id="cap" type="number" min="0" value="${rules.armyCap}" style="width:88px">`;
-    toggles.append(capRow);
-    capRow.querySelector("input").onchange = (event) => { rules.armyCap = Math.max(0, Number(event.target.value) || 0); };
-    const slotRow = document.createElement("label");
-    slotRow.className = "toggle";
-    slotRow.innerHTML = `<span>Reinforcements per turn (0 is off)</span><input class="field" id="slots" type="number" min="0" value="${rules.slots}" style="width:88px">`;
-    toggles.append(slotRow);
-    slotRow.querySelector("input").onchange = (event) => { rules.slots = Math.max(0, Number(event.target.value) || 0); };
-
-    const who = sheet.querySelector("#who");
-    for (const nation of this.world.nations) {
-      const option = document.createElement("option");
-      option.value = nation.id;
-      option.textContent = nation.name;
-      if (nation.id === state.player) option.selected = true;
-      who.append(option);
-    }
-    const fillMind = () => {
-      const mind = state.nations[who.value];
-      pers.innerHTML = "";
-      diff.innerHTML = "";
-      for (const name of PERSONALITIES) {
-        const option = document.createElement("option");
-        option.value = name; option.textContent = name; option.selected = mind.personality === name;
-        pers.append(option);
-      }
-      for (const name of DIFFICULTIES) {
-        const option = document.createElement("option");
-        option.value = name; option.textContent = name; option.selected = mind.difficulty === name;
-        diff.append(option);
-      }
+    const doctrine = state.nations[state.player].doctrine;
+    const tabs = RESEARCH_TABS.map((tab) => `<button type="button" data-tab="${tab}" class="${tab === this.researchTab ? "on" : ""}">${tab}</button>`).join("");
+    const rows = RESEARCH.filter((line) => line.tab === this.researchTab).map((line) => {
+      const unit = unitType(line.id);
+      if (!unit) return "";
+      const have = state.unlocked[state.player][line.id] || 0;
+      const costs = line.tiers[doctrine];
+      const diamonds = costs.map((cost, i) => `<i class="diamond ${i < have ? "on" : i === have ? "next" : ""}" title="${cost} points"></i>`).join("");
+      return `<div class="research-row"><div class="portrait">${unit.category.slice(0, 3)}</div><div><b>${unit.name}</b><div class="diamonds">${diamonds}</div><small>${estimateLabel(unit)} · tier ${have}/${costs.length}</small></div><button type="button" data-res="${line.id}">Research</button></div>`;
+    }).join("");
+    const queue = (state.researchQueue[state.player] || []).map((job) => `${unitType(job.id)?.name} tier ${job.tier} · ${Math.ceil(job.left)} h`).join("<br>") || "Queue empty";
+    this.shell(modal, `Research | ${DOCTRINES[doctrine].name}`, `<p>Research points: <b>${Math.floor(state.researchPoints[state.player])}</b>. Unlocks spend points. ${state.mode === "sandbox" ? "Sandbox already unlocks the roster; research still raises tiers." : ""}</p><div class="tabs">${tabs}</div>${rows}<h3>Research queue</h3><p>${queue}</p>`);
+    for (const b of modal.querySelectorAll("[data-tab]")) b.onclick = () => { this.researchTab = b.dataset.tab; this.renderResearch(modal); };
+    for (const b of modal.querySelectorAll("[data-res]")) b.onclick = () => {
+      const why = queueResearch(state, state.player, b.dataset.res);
+      if (why) this.toast(why, "bad");
+      this.renderResearch(modal);
+      this.view.texRev = -1;
     };
-    const pers = sheet.querySelector("#pers");
-    const diff = sheet.querySelector("#diff");
-    who.onchange = fillMind;
-    fillMind();
-    pers.onchange = () => { state.nations[who.value].personality = pers.value; };
-    diff.onchange = () => { state.nations[who.value].difficulty = diff.value; };
-    sheet.querySelector("#switch").onclick = () => {
-      state.player = who.value;
-      state.nations[who.value].ai = false;
-      this.view.focusNation(state.player, state);
-      this.refresh();
-      this.toast(`Now commanding ${nationName(this.world, state.player)}.`);
-    };
-    const dip = sheet.querySelector("#diplist");
-    const renderDip = (query) => {
-      dip.innerHTML = "";
-      const q = query.trim().toLowerCase();
-      for (const nation of this.world.nations) {
-        if (nation.id === state.player) continue;
-        if (q && !nation.name.toLowerCase().includes(q)) continue;
-        if (!q && dip.childElementCount > 18) break;
-        const rel = relation(state, state.player, nation.id);
-        const row = document.createElement("div");
-        row.className = "dip";
-        row.innerHTML = `<span>${nation.name}</span>`;
-        for (const value of ["neutral", "ally", "war"]) {
-          const button = document.createElement("button");
-          button.type = "button";
-          button.textContent = value;
-          button.className = rel === value ? "on" : "";
-          button.onclick = () => { setRelation(state, state.player, nation.id, value); renderDip(sheet.querySelector("#dipfind").value); this.refresh(); };
-          row.append(button);
-        }
-        dip.append(row);
-      }
-    };
-    sheet.querySelector("#dipfind").oninput = (event) => renderDip(event.target.value);
-    renderDip("");
-    sheet.querySelector("#brief").value = state.briefing;
-    sheet.querySelector("#brief").onchange = (event) => { state.briefing = event.target.value; };
-    sheet.querySelector("#objadd").onclick = () => {
-      const name = sheet.querySelector("#objname").value.trim().toLowerCase();
-      const province = this.world.provinces.find((item) => !item.sea && item.name.toLowerCase() === name);
-      if (!province) return this.toast("No province with that exact name.", "bad");
-      const amount = Number(sheet.querySelector("#objpts").value) || 10;
-      state.events.push({ trigger: { type: "capture", province: province.id, by: state.player }, action: { type: "vp", nation: state.player, amount }, text: `${province.name} captured: +${amount} points.` });
-      this.toast("Objective added.");
-    };
-    sheet.querySelector("#save").onclick = async () => {
-      const name = sheet.querySelector("#slotname").value.trim() || "sandbox";
-      await saveSlot(name, exportState(state));
-      this.toast(`Saved “${name}”.`, "good");
-    };
-    sheet.querySelector("#slots").onclick = () => this.showSlots(sheet.querySelector("#slotlist"));
-    sheet.querySelector("#export").onclick = () => downloadScenario(exportState(state), "high-command-scenario.json");
-    sheet.querySelector("#import").onclick = () => this.root.querySelector("#load").click();
   }
 
-  async showSlots(host) {
-    const names = await listSlots();
-    host.innerHTML = "";
-    if (!names.length) host.innerHTML = `<p class="logline">No saved slots yet.</p>`;
-    for (const name of names) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "unitrow";
-      button.textContent = name;
-      button.onclick = async () => {
-        const data = await loadSlot(name);
+  renderMarket(modal) {
+    const state = this.state;
+    const tabs = ["top", "all", "mine"].map((tab) => `<button type="button" data-mt="${tab}" class="${this.marketTab === tab ? "on" : ""}">${tab === "top" ? "Top Offers" : tab === "all" ? "All Offers" : "My Trades"}</button>`).join("");
+    let rows = "";
+    if (this.marketTab === "mine") {
+      rows = state.market.offers.filter((o) => o.owner === state.player).map((o) => `<tr><td>${o.side}</td><td>${o.resource}</td><td>${o.amount}</td><td>${o.price}</td><td><button data-abort="${o.id}" type="button">Abort</button></td></tr>`).join("");
+      rows += state.market.trades.slice(0, 8).map((t) => `<tr><td>trade</td><td>${t.resource}</td><td>${t.amount}</td><td>${t.price}</td><td>${t.buyer} ← ${t.seller}</td></tr>`).join("");
+    } else {
+      const list = this.marketTab === "top" ? [...topOffers(state, "sell"), ...topOffers(state, "buy")] : state.market.offers;
+      rows = list.map((o) => `<tr><td>${o.side}</td><td>${o.resource}</td><td>${o.amount}</td><td>${o.price}</td><td>${o.owner}</td></tr>`).join("");
+    }
+    this.shell(modal, "Market", `<div class="tabs">${tabs}</div>
+      <table><thead><tr><th>Side</th><th>Resource</th><th>Amount</th><th>Price</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+      <p>Your price. A sale goes to the highest bidder.</p>
+      <div class="tabs"><select id="mres">${RESOURCES.map((r) => `<option>${r}</option>`).join("")}</select>
+      <input id="mamt" class="field" type="number" value="100"><input id="mprice" class="field" type="number" value="1.5" step="0.1">
+      <button id="buyoff" type="button">Add buy offer</button><button id="selloff" type="button">Add sell offer</button></div>`);
+    for (const b of modal.querySelectorAll("[data-mt]")) b.onclick = () => { this.marketTab = b.dataset.mt; this.renderMarket(modal); };
+    for (const b of modal.querySelectorAll("[data-abort]")) b.onclick = () => { abortOffer(state, state.player, Number(b.dataset.abort)); this.renderMarket(modal); };
+    const post = (side) => {
+      const why = postOffer(state, state.player, side, modal.querySelector("#mres").value, Number(modal.querySelector("#mamt").value), Number(modal.querySelector("#mprice").value));
+      if (why) this.toast(why, "bad");
+      this.renderMarket(modal);
+    };
+    modal.querySelector("#buyoff").onclick = () => post("buy");
+    modal.querySelector("#selloff").onclick = () => post("sell");
+  }
+
+  renderCities(modal) {
+    const state = this.state;
+    const cities = this.world.provinces.filter((p) => !p.sea && state.owners[p.id] === state.player && (p.city || p.cap));
+    const rows = cities.map((p) => {
+      const b = state.buildings[p.id] || {};
+      return `<tr><td>${p.vp}</td><td>${p.cityName || p.name}</td><td>${p.vp}</td><td>Army ${b.armyBase || 0} · Air ${b.airBase || 0} · Naval ${b.navalBase || 0}</td><td><button data-city="${p.id}" type="button">Open</button></td></tr>`;
+    }).join("");
+    const queue = state.buildQueue.filter((j) => j.owner === state.player).map((j) => `${BUILDINGS[j.key].name} · ${Math.ceil(j.left)} h`).join("<br>") || "Build queue empty";
+    const mob = state.mobilizeQueue.filter((j) => j.owner === state.player).map((j) => `${unitType(j.typeId).name} · ${Math.ceil(j.left)} h`).join("<br>") || "No mobilization";
+    this.shell(modal, "Administration", `<div class="tabs"><button class="on" type="button">City List</button></div>
+      <table><thead><tr><th>VP</th><th>City</th><th>Pop</th><th>Buildings</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+      <h3>Build queue</h3><p>${queue}</p><h3>Mobilization</h3><p>${mob}</p>
+      <div class="tabs">${Object.keys(BUILDINGS).map((key) => `<button type="button" data-build="${key}">${BUILDINGS[key].name}</button>`).join("")}</div>`);
+    for (const b of modal.querySelectorAll("[data-city]")) b.onclick = () => { this.province = Number(b.dataset.city); this.view.focusProvince(this.province); modal.classList.add("hidden"); this.refresh(); };
+    for (const b of modal.querySelectorAll("[data-build]")) b.onclick = () => {
+      const why = queueBuilding(state, this.world, state.player, this.province, b.dataset.build);
+      if (why) this.toast(why, "bad");
+      else this.toast("Construction queued.");
+      this.renderCities(modal);
+    };
+  }
+
+  renderMobilize(modal) {
+    const state = this.state;
+    const rows = UNITS.filter((unit) => unitUnlocked(state, state.player, unit.id)).map((unit) => {
+      const level = Math.min(7, unlockedLevel(state, state.player, unit.id) || 1);
+      const prof = profile(unit.id, Math.max(1, level), state.nations[state.player].doctrine, state.rules.doctrines);
+      return `<button class="unitrow" type="button" data-unit="${unit.id}"><b>${unit.name}</b> <small>${unit.category} · HP ${prof.hp} · ${estimateLabel(unit)}</small></button>`;
+    }).join("");
+    this.shell(modal, "Mobilize", `<p>Units appear in the selected province. Sandbox is instant. Conflict rules take a few hours.</p>${rows}`);
+    for (const b of modal.querySelectorAll("[data-unit]")) b.onclick = () => {
+      const level = Math.max(1, unlockedLevel(state, state.player, b.dataset.unit) || 1);
+      const why = mobilize(state, this.world, state.player, this.province, b.dataset.unit, Math.min(level, 7));
+      if (why) this.toast(why, "bad");
+      else this.toast("Mobilized " + unitType(b.dataset.unit).name);
+      this.view.texRev = -1;
+      this.refresh();
+    };
+  }
+
+  renderDiplo(modal) {
+    const state = this.state;
+    const rows = this.world.nations.filter((n) => n.id !== state.player).slice(0, 40).map((n) => {
+      const rel = relation(state, state.player, n.id);
+      return `<tr><td>${n.name}</td><td>${rel}</td><td><button data-rel="${n.id}" data-to="ally" type="button">Ally</button> <button data-rel="${n.id}" data-to="war" type="button">War</button> <button data-rel="${n.id}" data-to="neutral" type="button">Peace</button></td></tr>`;
+    }).join("");
+    this.shell(modal, "Diplomacy", `<table>${rows}</table><p>Right of Way and Shared Intelligence use the ally standing in this build.</p>`);
+    for (const b of modal.querySelectorAll("[data-rel]")) b.onclick = () => { setRelation(state, state.player, b.dataset.rel, b.dataset.to); this.renderDiplo(modal); this.view.texRev = -1; };
+  }
+
+  renderNews(modal) {
+    const lines = this.state.log.slice(0, 16).map((line) => `<p>${line.text}</p>`).join("");
+    const rank = this.world.nations.map((n) => ({ n, vp: victoryPoints(this.state, this.world, n.id) })).sort((a, b) => b.vp - a.vp).slice(0, 8)
+      .map((row, i) => `<tr><td>${i + 1}</td><td>${row.n.name}</td><td>${row.vp}</td></tr>`).join("");
+    this.shell(modal, "News", `${lines}<h3>Index of Nations</h3><table>${rank}</table>`);
+  }
+
+  renderEvents(modal) {
+    const lines = this.state.log.slice(0, 24).map((line) => `<p>Day ${gameDay(this.state)} · ${line.text}</p>`).join("");
+    this.shell(modal, "Events", lines || "<p>No events yet.</p>");
+  }
+
+  renderCoalition(modal) {
+    const allies = this.world.nations.filter((n) => relation(this.state, this.state.player, n.id) === "ally");
+    this.shell(modal, "Coalition", `<p>Allies share vision and right of way.</p>${allies.map((n) => `<p>${n.name}</p>`).join("") || "<p>No allies yet. Use Diplomacy.</p>"}`);
+  }
+
+  renderSave(modal) {
+    this.shell(modal, "Save", `<input id="slot" class="field" value="campaign"><div class="tabs">
+      <button id="dosave" type="button">Save</button><button id="doslots" type="button">Load</button>
+      <button id="export" type="button">Export</button><button id="import" type="button">Import</button>
+      <button id="paintbtn" type="button">Paint territory</button><button id="rewind" type="button">Rewind hour</button></div><div id="slots"></div>`);
+    modal.querySelector("#dosave").onclick = async () => { await saveSlot(modal.querySelector("#slot").value || "campaign", exportState(this.state)); this.toast("Saved."); };
+    modal.querySelector("#doslots").onclick = async () => {
+      const names = await listSlots();
+      modal.querySelector("#slots").innerHTML = names.map((n) => `<button type="button" data-slot="${n}">${n}</button>`).join("");
+      for (const b of modal.querySelectorAll("[data-slot]")) b.onclick = async () => {
+        const data = await loadSlot(b.dataset.slot);
         if (!data) return;
         importState(this.state, data);
-        this.view.baseRev = -1;
-        this.view.fogKey = "";
+        this.view.texRev = -1;
         this.refresh();
-        this.toast(`Loaded “${name}”.`, "good");
       };
-      host.append(button);
-    }
+    };
+    modal.querySelector("#export").onclick = () => downloadScenario(exportState(this.state), "high-command-scenario.json");
+    modal.querySelector("#import").onclick = () => this.root.querySelector("#load").click();
+    modal.querySelector("#paintbtn").onclick = () => { this.order = "paint"; this.toast("Tap provinces to claim them."); modal.classList.add("hidden"); };
+    modal.querySelector("#rewind").onclick = () => {
+      if (!rewind(this.state)) this.toast("Nothing to rewind yet.");
+      this.view.texRev = -1;
+      this.refresh();
+    };
   }
 
   readFile(event) {
@@ -604,65 +508,21 @@ class UI {
     if (!file || !this.state) return;
     const reader = new FileReader();
     reader.onload = () => {
-      try {
-        importState(this.state, JSON.parse(String(reader.result)));
-        this.view.baseRev = -1;
-        this.view.fogKey = "";
-        this.refresh();
-        this.toast("Scenario imported.", "good");
-      } catch (error) {
-        this.toast(error.message || "Could not read that file.", "bad");
-      }
+      try { importState(this.state, JSON.parse(String(reader.result))); this.view.texRev = -1; this.refresh(); }
+      catch (error) { this.toast(error.message, "bad"); }
     };
     reader.readAsText(file);
   }
 
-  closeSheet() {
-    const sheet = this.root.querySelector("#sheet");
-    sheet.classList.add("hidden");
-    sheet.classList.remove("tall");
-  }
-
-  finishTurn() {
-    if (!this.state) return;
-    const before = this.state.log.length;
-    endTurn(this.state, this.world, aiTurn);
-    this.schedule();
-    this.refresh();
-    const fresh = this.state.log.slice(0, Math.min(3, this.state.log.length - before + 3));
-    if (fresh[1]) this.toast(fresh[1].text, fresh[1].kind === "bad" ? "bad" : fresh[1].kind === "good" ? "good" : "");
-    const battle = this.state.log.find((line) => line.turn === this.state.turn - 1 && /Battle at|captured|missile|struck/.test(line.text));
-    if (battle) {
-      const province = this.world.provinces.find((item) => battle.text.includes(item.name));
-      if (province) this.view.flash(province.id, battle.text.slice(0, 28));
-    }
-  }
-
-  doRewind() {
-    if (!this.state) return;
-    if (!rewind(this.state)) return this.toast("Nothing to rewind.");
-    this.view.baseRev = -1;
-    this.view.fogKey = "";
-    this.refresh();
-    this.toast(`Rewound to turn ${this.state.turn}.`);
-  }
-
-  schedule() {
-    clearTimeout(this.timer);
-    if (!this.state || this.state.auto === "paused") return;
-    const ms = this.state.auto === "slow" ? 4200 : this.state.auto === "fast" ? 800 : 2000;
-    this.timer = setTimeout(() => this.finishTurn(), ms);
-  }
-
-  toast(text, kind) {
-    if (!text) return;
+  toast(text) {
     const host = this.root.querySelector("#toast");
     const node = document.createElement("div");
-    node.className = "toast " + (kind || "");
+    node.className = "toast";
     node.textContent = text;
     host.append(node);
     setTimeout(() => node.remove(), 2400);
   }
 }
 
-export { armyCount };
+void spawn;
+void atWar;
