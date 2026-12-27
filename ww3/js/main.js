@@ -1,4 +1,4 @@
-import { MapView } from "./mapview.js";
+import { WorldView } from "./world3d.js";
 import { mount } from "./ui.js";
 
 const world = await fetch(new URL("../data/world.json", import.meta.url)).then((res) => {
@@ -7,7 +7,7 @@ const world = await fetch(new URL("../data/world.json", import.meta.url)).then((
 });
 
 const canvas = document.querySelector("#map");
-const view = new MapView(canvas, world);
+const view = new WorldView(canvas, world);
 const ui = mount(document.querySelector("#app"), world, view);
 
 addEventListener("resize", () => view.resize());
